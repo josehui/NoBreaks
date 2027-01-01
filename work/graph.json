@@ -58,8 +58,8 @@
       "notes": "Pack format: docs/design.md. Packs will be shared between strangers, so a check that lets something through is worse than one that is too strict: allow known things, do not look for bad ones. Creates the Python project (3.12, uv, command `nobreaks`, pytest as a dev dependency)."
     },
     {
-      "status": "todo",
-      "claimed_by": null,
+      "status": "claimed",
+      "claimed_by": "b-M1-02-9941",
       "pr": null,
       "id": "M1-02",
       "milestone": "M1",

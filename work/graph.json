@@ -6,7 +6,7 @@
   ],
   "tasks": [
     {
-      "status": "blocked",
+      "status": "todo",
       "claimed_by": null,
       "pr": null,
       "id": "M0-01",

@@ -184,12 +184,16 @@ planned after games work.
 |---|---|
 |`when`|`image` or `text` to find inside `region` (`[x, y, width, height]`). `threshold` is optional: how close an image must be, from 0 to 1, normally 0.85|
 |`do`|One of `tap` (`"match"` or `[x, y]`), `swipe` (`[x1, y1, x2, y2]`), `back`, `wait` (milliseconds) or `logic`|
-|`next`|Screens to look for first|
-|`count`|The screen whose appearances are counted. The count is also the sign of progress|
-|`stuck_after_seconds`|The run is stuck if the count has not grown for this long|
+|`next`|Screens to look for first. Name the `count` screen only where the action can really finish a level: only such actions are counted|
+|`count`|The screen whose appearances are counted. The count is also the sign of progress. See [Counting](#counting)|
+|`stuck_after_seconds`|How long the count may stay the same before the runner presses back, then restarts the app, then reports stuck: three times this long in all. Set it longer than the longest level|
 
 Text patterns are regular expressions that cannot hang the runner: at most 100 characters and 2 repeats (`*`, `+`, `?`, `{m,n}`), and no
 groups or `|`. The time still grows quickly with the length of the text, so match at most 200 characters at a time.
+
+**How close is an image?** The score is the lower of two: correlation, and 1 minus the difference in colour (root mean square).
+Correlation alone also accepts a dimmed button behind a pop-up, and any plain colour. Dark grey buttons are still accepted behind a dark
+layer (up to 0.88). Taps then do nothing, and the runner presses back in time. Images may not have transparent parts.
 
 There is no action for running commands. Unknown fields are errors. `nobreaks check` tests both files, and every run does so first.
 
@@ -209,6 +213,8 @@ packs need neither file.
 
 - Frames are scaled to the pack's `short_side`. Regions are written for its `long_side`. On a taller or shorter screen, a region with
   `anchor` `top` stays, `bottom` moves by the whole difference, and `center` by half of it. Without an anchor, `top` is used.
+- Fixed points in `tap` and `swipe` move with the anchor of the screen's `when`.
+- In landscape the long side is horizontal: `top` means left and `bottom` means right. A phone held the other way matches no screen.
 - Packs state their languages. Prefer images over words where possible.
 - Different phones can still fail, for example because of notches or other layouts. Import handles this by testing and repairing.
 
@@ -230,6 +236,18 @@ If no screen matches, several repeats bring no progress, or the app closes:
 |3|Stop safely, notify, save an incident for repair|0|
 
 A pack never changes during a run.
+
+### Counting
+
+A level counts when the image of the `count` screen is found, and the last action on a screen was on one whose `next` names it, chosen
+while that image was not there. One action gives at most one count. After the runner pressed back or restarted the app, the next level
+is not counted, because the old "won" dialog may have opened again. So the count is rather too low than too high.
+
+Two cases cannot be told apart from images, and count one too many:
+
+- A "won" dialog from before the run opens a moment after the board. At most once per run.
+- The "won" image is hidden for a moment, by an animation, while the board behind it matches. Avoid this by recognising the board by
+  something the dialog covers.
 
 ## Learning and repair
 

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Learns repeated tasks in mobile apps and runs them on a real phone without AI"
 requires-python = ">=3.12"
 dependencies = [
+    "opencv-python-headless>=5.1.0.95",
     "pydantic>=2.14.4",
 ]
 

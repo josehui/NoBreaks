@@ -77,9 +77,9 @@ auto_revert_on_red_main = true
 [agents]
 # "<agent>" or "<agent>/<model>" per role: claude, codex, opencode, omp, or one from [agents.commands] in
 # .harness.toml. A reviewer from another model family sees different bugs. `harness setup --agent` sets all three.
-builder_provider = "claude"
-reviewer_provider = "claude"
-planner_provider = "claude"
+builder_provider = "omp/9router/default"
+reviewer_provider = "omp/9router/default"
+planner_provider = "omp/9router/default"
 max_builders = 2
 max_reviewers = 2
 auto_dispatch_tiers = ["T1", "T2", "T3"]   # T0 only when you say so: scripts/agents/dispatch.sh --task <ID>

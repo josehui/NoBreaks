@@ -1,5 +1,6 @@
 # Harness settings for this project. All keys: docs/REFERENCE.md in the harness repo.
 [project]
+paseo_root = "~/src/NoBreaks"
 name = "NoBreaks"
 main_branch = "main"
 
@@ -13,3 +14,6 @@ dir = "agents/prompts"
 
 [policy]
 file = "config/merge_policy.toml"
+
+[agents]
+runner = "paseo"

@@ -1,6 +1,7 @@
 # NoBreaks
 
-<One paragraph: what this is and who uses it.>
+Automates playing mobile games; web games may follow later. Two people contribute, each running agents on their own machine.
+Target games, devices and stack are not decided yet: ask the Director.
 
 <!-- harness:begin -->
 ## How work happens here

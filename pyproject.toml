@@ -1,0 +1,23 @@
+[project]
+name = "nobreaks"
+version = "0.1.0"
+description = "Learns repeated tasks in mobile apps and runs them on a real phone without AI"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.14.4",
+]
+
+[project.scripts]
+nobreaks = "nobreaks.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

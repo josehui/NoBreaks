@@ -111,7 +111,7 @@ water-sort/
   images/*.png       small pictures to look for
   logic/read.ts      optional: picture of the game board -> game state
   logic/rules.ts     optional: game state -> next move
-  tests/cases.json   which screen each test picture should match
+  tests/cases.json   which screen each test picture should match: {"<picture>.png": "<screen or popup>"}
   tests/frames/*.png full screenshots for tests; not exported by default
   README.md          what it does, its limits, how to start
 ```
@@ -187,6 +187,9 @@ planned after games work.
 |`next`|Screens to look for first|
 |`count`|The screen whose appearances are counted. The count is also the sign of progress|
 |`stuck_after_seconds`|The run is stuck if the count has not grown for this long|
+
+Text patterns are regular expressions that cannot hang the runner: at most 100 characters and 2 repeats (`*`, `+`, `?`, `{m,n}`), and no
+groups or `|`. The time still grows quickly with the length of the text, so match at most 200 characters at a time.
 
 There is no action for running commands. Unknown fields are errors. `nobreaks check` tests both files, and every run does so first.
 

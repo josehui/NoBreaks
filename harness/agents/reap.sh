@@ -11,7 +11,7 @@ source "$(dirname "$0")/_common.sh"
 cd "$REPO_ROOT"
 DRY=0; [[ "${1:-}" == "--dry-run" ]] && DRY=1
 
-agents=$(paseo_ls_all 2>/dev/null) || { log "reap: paseo unavailable"; exit 0; }
+agents=$(paseo_ls_any 2>/dev/null) || { log "reap: paseo unavailable"; exit 0; }
 if (( HOSTS_ON )); then
   # stale agents: their task carries a lease for another agent → archive where they run, once reachable
   while IFS=$'\t' read -r sh sid stask; do
@@ -50,7 +50,7 @@ log "reap: $n finished agent(s)"
 # Workspaces: archiving an agent leaves its worktree workspace in the Paseo sidebar. Archive a
 # loop worktree workspace once no listed (non-archived) agent uses it. Paseo deletes the worktree,
 # so skip any with uncommitted changes or commits not on a remote branch (never lose work).
-(( DRY )) || agents=$(paseo_ls_all 2>/dev/null) || exit 0
+(( DRY )) || agents=$(paseo_ls_any 2>/dev/null) || exit 0  # any: a worktree someone's own chat works in is in use
 used=$(jq -r '.[] | "\(.host // "-")\t\(.cwd)"' <<<"$agents" | sed "s#\t~#\t$HOME#")
 # Commits of merged PRs: their branches are squash-merged then deleted, so "on a remote branch"
 # alone would keep every finished worktree forever. Closed-unmerged PRs don't count (abandoned work).
@@ -64,10 +64,19 @@ in_landed() {  # in_landed <dir> <sha>: sha is contained in a merged PR's final 
 # worktree's own work/graph.json. That file alone is not work (main has the real state): drop it before
 # deciding; anything else still keeps the workspace. Prints the porcelain lines that do count.
 real_changes() { grep -vE '^(M |MM| M) work/graph\.json$' <<<"$1" || true; }
+# A new worktree is clean, pushed and has no agent yet: exactly what a finished one looks like. Launching can take
+# minutes, and deleting it then makes the agent fail with "spawn <cli> ENOENT". Leave young ones alone.
+MIN_AGE_S="${HARNESS_REAP_MIN_AGE_S:-900}"
+too_young() {  # too_young <host> <dir>: worktree made < MIN_AGE_S ago (first HEAD reflog entry; unreadable → false)
+  local born
+  born=$(host_git "$1" "$2" reflog show --date=unix --format=%gd HEAD 2>/dev/null | sed -nE '$s/.*\{([0-9]+)\}$/\1/p') || return 1
+  [[ -n "$born" ]] && (( $(date +%s) - born < MIN_AGE_S ))
+}
 w=0
 while IFS=$'\t' read -r wid whost cwd name; do
   rst=""
   grep -qxF -- "$whost"$'\t'"$cwd" <<<"$used" && continue
+  if too_young "$whost" "$cwd"; then log "reap: keep workspace $name (just created)"; continue; fi
   if host_is_remote "$whost"; then
     # ponytail: remote workspaces are archived only when ssh proves them clean AND pushed; the
     # squash-merge backup-and-archive below stays local-only. Upgrade: run it over ssh too.

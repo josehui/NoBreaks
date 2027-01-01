@@ -6,8 +6,8 @@
   ],
   "tasks": [
     {
-      "status": "todo",
-      "claimed_by": null,
+      "status": "claimed",
+      "claimed_by": "phone-agent",
       "pr": null,
       "id": "M0-01",
       "milestone": "M0",

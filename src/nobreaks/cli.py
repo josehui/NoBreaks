@@ -1,6 +1,8 @@
 """The `nobreaks` command."""
 
 import argparse
+import json
+import signal
 import sys
 
 from nobreaks.pack import PackError, load
@@ -13,21 +15,63 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="tell whether a pack is valid and harmless")
     check.add_argument("pack", help="the pack's folder")
+    run = commands.add_parser("run", help="play a pack on the phone")
+    run.add_argument("pack", help="the pack's folder")
+    run.add_argument("task", nargs="?", help="may be left out if the pack has one task")
+    run.add_argument("--set", action="append", default=[], type=_setting, metavar="NAME=VALUE", help="change a setting of the pack")
+    run.add_argument("--appium", default="http://127.0.0.1:4723", metavar="URL", help="default: %(default)s")
+    run.add_argument("--json", action="store_true", help="end with one line of JSON: result, reason, count, ai_calls")
     args = parser.parse_args()
-    sys.exit(_check(args.pack))
+    sys.exit(_check(args.pack) if args.command == "check" else _run(args))
 
 
 def _check(folder: str) -> int:
     try:
         pack = load(folder)
     except PackError as e:
-        for file, what in e.problems[:MAX_LINES]:
-            print(f"ERROR {_shown(file)}: {_shown(what)}", file=sys.stderr)
-        if len(e.problems) > MAX_LINES:
-            print(f"ERROR {_shown(folder)}: {len(e.problems) - MAX_LINES} more problems", file=sys.stderr)
+        _print_problems(folder, e)
         return 1
     print(f"ok: {pack.info.id} {pack.info.version}")
     return 0
+
+
+def _run(args: argparse.Namespace) -> int:
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, _interrupt)
+    summary = {"result": "stopped", "reason": "stopped by the user", "count": 0, "ai_calls": 0}
+    try:
+        pack = load(args.pack)
+        from nobreaks.runner import run  # here, because `check` does not need OpenCV, which is slow to load
+
+        summary = run(pack, args.task, dict(args.set), args.appium)
+    except PackError as e:
+        _print_problems(args.pack, e)
+        summary["reason"] = "the pack is refused: " + ": ".join(e.problems[0])
+    except KeyboardInterrupt:
+        pass
+    summary["reason"] = _shown(summary["reason"])
+    print(json.dumps(summary) if args.json else "{result}: {reason} (count {count}, AI calls {ai_calls})".format(**summary))
+    return 0 if summary["result"] == "done" else 1
+
+
+def _interrupt(*_) -> None:
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)  # a second one must not break the orderly end
+    raise KeyboardInterrupt
+
+
+def _setting(text: str) -> tuple[str, str]:
+    name, equals, value = text.partition("=")
+    if not (name and equals):
+        raise argparse.ArgumentTypeError(f"{text!r} is not NAME=VALUE")
+    return name, value
+
+
+def _print_problems(folder: str, e: PackError) -> None:
+    for file, what in e.problems[:MAX_LINES]:
+        print(f"ERROR {_shown(file)}: {_shown(what)}", file=sys.stderr)
+    if len(e.problems) > MAX_LINES:
+        print(f"ERROR {_shown(folder)}: {len(e.problems) - MAX_LINES} more problems", file=sys.stderr)
 
 
 def _shown(text: str) -> str:

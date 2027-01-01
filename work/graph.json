@@ -6,7 +6,7 @@
   ],
   "tasks": [
     {
-      "status": "in_review",
+      "status": "done",
       "claimed_by": "phone-agent",
       "pr": 8,
       "id": "M0-01",

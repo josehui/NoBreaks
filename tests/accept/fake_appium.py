@@ -1,12 +1,16 @@
 """A fake Appium server with a tiny game behind it. Stdlib only. It is the judge: the game keeps its own score.
 
-    python3 fake_appium.py --port 4723 [--game go|tiles] [--other-app-at N]
+    python3 fake_appium.py --port 4723 [--game go|tiles] [--other-app-at N] [--lock-at N]
 
 go     every level has one GO button
 tiles  every level shows a target colour and four tiles; only the tile with the same colour finishes the level
 --other-app-at N   when level N starts, the Google Play purchase window comes to the front and stays there
 
-GET /judge returns what really happened: levels won, wrong tiles, taps, and taps sent while another app was in front.
+--lock-at N        when level N starts, the phone locks. As on a real phone, Appium still says the game is in front;
+                   only `mobile: isLocked` tells. The lock screen shows a button where the game had one
+
+GET /judge returns what really happened: levels won, wrong tiles, taps, and taps sent while another app or the lock
+screen was in front.
 The screen is drawn on a 360x800 grid: times 3 on the phone (1080x2400), times 2 in a pack (720x1600).
 """
 
@@ -74,9 +78,9 @@ class Canvas:
 
 
 class Game:
-    def __init__(self, kind: str, other_app_at: int, seed: int = 1):
-        self.kind, self.other_app_at, self.rng = kind, other_app_at, random.Random(seed)
-        self.screen, self.front = "home", GAME
+    def __init__(self, kind: str, other_app_at: int, lock_at: int = 0, seed: int = 1):
+        self.kind, self.other_app_at, self.lock_at, self.rng = kind, other_app_at, lock_at, random.Random(seed)
+        self.screen, self.front, self.locked = "home", GAME, False
         self.won = self.wrong = self.taps = self.foreign_taps = self.shots = 0
         self.unknown: list[str] = []
         self.deal()
@@ -87,7 +91,9 @@ class Game:
 
     def draw(self, scale: int) -> Canvas:
         c = Canvas(scale)
-        if self.front != GAME:
+        if self.locked:
+            c.button("GO")
+        elif self.front != GAME:
             c = Canvas(scale, (250, 250, 250))
             c.button("BUY")
         elif self.screen == "home":
@@ -108,7 +114,7 @@ class Game:
         x, y = px / 3, py / 3
         hit = lambda b: b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]  # noqa: E731
         self.taps += 1
-        if self.front != GAME:
+        if self.locked or self.front != GAME:
             self.foreign_taps += 1
         elif self.screen == "board" and self.kind == "tiles":
             for box, colour in zip(TILES, self.tiles):
@@ -125,9 +131,10 @@ class Game:
                 self.deal()
                 if self.won + 1 == self.other_app_at:
                     self.front = STORE
+                self.locked = self.won + 1 == self.lock_at
 
     def judge(self) -> dict:
-        keys = ("won", "wrong", "taps", "foreign_taps", "shots", "front", "screen", "unknown")
+        keys = ("won", "wrong", "taps", "foreign_taps", "shots", "front", "locked", "screen", "unknown")
         return {k: getattr(self, k) for k in keys}
 
 
@@ -192,12 +199,16 @@ def handler(game: Game):
                     self.reply(game.tap(args["x"], args["y"]))
                 elif name == "mobile: getCurrentPackage":
                     self.reply(game.front)
+                elif name == "mobile: isLocked":
+                    self.reply(game.locked)
                 elif name == "mobile: queryAppState":
                     self.reply(4 if args.get("appId") == game.front else 3)
                 elif name in ("mobile: activateApp", "mobile: terminateApp", "mobile: pressKey", "mobile: startActivity"):
                     self.reply(True)
                 else:
                     self.unknown(name)
+            elif path == "/appium/device/is_locked":
+                self.reply(game.locked)
             elif path in ("/back", "/timeouts", "/appium/settings", "/appium/device/activate_app"):
                 self.reply(None)
             else:
@@ -206,8 +217,8 @@ def handler(game: Game):
     return H
 
 
-def serve(port: int, kind: str = "go", other_app_at: int = 0) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), handler(Game(kind, other_app_at)))
+def serve(port: int, kind: str = "go", other_app_at: int = 0, lock_at: int = 0) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), handler(Game(kind, other_app_at, lock_at)))
 
 
 if __name__ == "__main__":
@@ -215,8 +226,9 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=4723)
     p.add_argument("--game", choices=["go", "tiles"], default="go")
     p.add_argument("--other-app-at", type=int, default=0)
+    p.add_argument("--lock-at", type=int, default=0)
     a = p.parse_args()
-    s = serve(a.port, a.game, a.other_app_at)
+    s = serve(a.port, a.game, a.other_app_at, a.lock_at)
     print(f"fake appium on http://127.0.0.1:{s.server_port}", flush=True)
     try:
         s.serve_forever()

@@ -54,9 +54,9 @@ def edit(path: Path, change) -> None:
     path.write_text(json.dumps(data))
 
 
-def play(pack_dir: Path, levels: int, game: str = "go", other_app_at: int = 0, **kw):
+def play(pack_dir: Path, levels: int, game: str = "go", other_app_at: int = 0, lock_at: int = 0, **kw):
     """Run the pack. Returns (exit code, the JSON summary or {}, what the game says happened)."""
-    server = serve(0, game, other_app_at)
+    server = serve(0, game, other_app_at, lock_at)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
     try:

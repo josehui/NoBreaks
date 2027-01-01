@@ -86,9 +86,9 @@
       "notes": "Running order and recovery: docs/design.md, `Running`. Keep the app's data between sessions (noReset), or the player loses progress and login. Not for a real phone until M1-04 is done. Reading text from the screen is left out; say so clearly if a pack needs it."
     },
     {
-      "status": "claimed",
+      "status": "in_review",
       "claimed_by": "b-M1-03-4757",
-      "pr": null,
+      "pr": 11,
       "id": "M1-03",
       "milestone": "M1",
       "title": "Pack code chooses moves and can do nothing else",

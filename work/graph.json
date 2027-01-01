@@ -138,7 +138,7 @@
       "notes": "T0 because a wrong tap can spend money. The check belongs at the single place where touches leave the runner, so later features such as AI rescue cannot go around it. Ads that open another app also stop the run for now; returning to the game is part of M2."
     },
     {
-      "status": "todo",
+      "status": "blocked",
       "claimed_by": null,
       "pr": null,
       "id": "M1-05",
@@ -170,7 +170,7 @@
         "tests/unit/**"
       ],
       "needs_local_data": true,
-      "notes": "Runs on the home computer. This is the first contact with a real game, so expect to find gaps in the format; changing the format needs a change to docs/design.md too."
+      "notes": "Runs on the home computer. This is the first contact with a real game, so expect to find gaps in the format; changing the format needs a change to docs/design.md too. | blocked: parked: done by the agent that has the phone connection, not by the loop"
     }
   ]
 }

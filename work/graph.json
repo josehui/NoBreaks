@@ -181,7 +181,7 @@
       "deps": [
         "M0-01"
       ],
-      "status": "todo",
+      "status": "blocked",
       "claimed_by": null,
       "pr": null,
       "acceptance": [
@@ -197,7 +197,7 @@
         "docs/decisions/**"
       ],
       "needs_local_data": true,
-      "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC."
+      "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC. | blocked: parked: the measurement ends 2027-01-02 21:12 UTC; the agent with the phone connection writes it up"
     }
   ]
 }

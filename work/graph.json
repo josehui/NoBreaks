@@ -6,7 +6,7 @@
   ],
   "tasks": [
     {
-      "status": "todo",
+      "status": "blocked",
       "claimed_by": null,
       "pr": null,
       "id": "M0-01",
@@ -30,12 +30,12 @@
         "docs/decisions/**"
       ],
       "needs_local_data": true,
-      "notes": "Needs the phone, so the Director and an agent do it together on the home computer. Taps go to a harmless place, such as an empty part of the home screen. The measuring script is thrown away. Puzzle games wait for the player, so about one second per step is good enough; lost connections matter more than speed."
+      "notes": "Needs the phone, so the Director and an agent do it together on the home computer. Taps go to a harmless place, such as an empty part of the home screen. The measuring script is thrown away. Puzzle games wait for the player, so about one second per step is good enough; lost connections matter more than speed. | blocked: parked: until the test phone answers over adb; its connection is being set up by hand"
     },
     {
-      "status": "todo",
-      "claimed_by": null,
-      "pr": null,
+      "status": "in_review",
+      "claimed_by": "b-M1-01-0760",
+      "pr": 4,
       "id": "M1-01",
       "milestone": "M1",
       "title": "`nobreaks check` tells whether a pack is valid and harmless",

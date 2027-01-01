@@ -6,9 +6,9 @@
   ],
   "tasks": [
     {
-      "status": "claimed",
+      "status": "in_review",
       "claimed_by": "phone-agent",
-      "pr": null,
+      "pr": 8,
       "id": "M0-01",
       "milestone": "M0",
       "title": "We know how fast Appium is on the real phone",

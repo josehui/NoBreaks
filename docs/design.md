@@ -94,7 +94,7 @@ Measured on the development server with generated images. **No phone, game, AI o
 |Find it in a small region|3 ms|
 |Read one short line of clear text, English / Traditional Chinese model|11 / 17 ms|
 |Send a full frame to sandboxed code and get an answer|85 ms|
-|Start the sandbox|159 ms, once per run|
+|Start the sandbox and get an answer for a 600x480 region|200 to 300 ms, for every answer: each one gets a new process|
 
 Inside the sandbox, attempts to read a file, write a file, use the network, start a program and read an environment variable
 were all refused. Tesseract is likely to do worse on decorative game text; packs should prefer images for buttons and use text
@@ -209,6 +209,10 @@ export function nextMove(state: State): ({ tap: [number, number] } | { swipe: [n
 An empty list means: nothing to do yet, look again. Code uses it while something on the screen still moves. The moves of one answer are
 sent in order, without a new screenshot in between. The first real pack needs both.
 
+One answer may take 10 seconds and 1 GB of memory, and hold at most 50 moves. Code that fails, gives no answer, or returns anything else
+ends the run before a tap is sent. Each answer starts from nothing: code cannot remember the previous picture. It cannot use `Deno`,
+workers, files, the network or other code. For now it runs only on Linux.
+
 Keeping these apart means a new look needs a change only in `read.ts`, while the solved rules stay as they are. Most simple
 packs need neither file.
 
@@ -321,7 +325,7 @@ folder. Combining local repairs with an update is not automatic in the first ver
 
 |Threat|Protection|
 |---|---|
-|Pack code attacks the computer|Deno with no permissions, no package downloads, a memory limit and a time limit per call. Deno itself [advises more than one layer](https://docs.deno.com/runtime/fundamentals/security/), so add operating-system isolation before release 2|
+|Pack code attacks the computer|Deno with no permissions, no package downloads, a memory limit and a time limit per call. Deno itself [advises more than one layer](https://docs.deno.com/runtime/fundamentals/security/), so add operating-system isolation before release 2. Until then, only run packs whose code you wrote or read: a hole in Deno would give that code your rights|
 |Pack acts in another app|Taps are allowed only while a named app is in front. Settings, app stores and payment apps can never be named|
 |Accidental purchase|The Google Play purchase window belongs to another app, so taps are blocked. In-game prices are checked before AI-chosen taps. Use an account with no payment method|
 |Text on screen or in a pack misleads the AI|The AI can use only the listed tools, and each answer is checked in code|

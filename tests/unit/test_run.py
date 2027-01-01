@@ -343,6 +343,144 @@ def test_another_plain_colour_does_not_match(play, pack):
     assert play(game).result == "stuck" and not game.taps()
 
 
+# --- Pack code, in the real sandbox ---------------------------------------------------------------------------
+
+
+REGION = [50, 10, 50, 40]  # holds the board's picture, which starts at (10, 10) inside it
+
+
+def with_logic(pack, rules="return [{ tap: [15, 15] }];", read="return p;", **more):
+    (pack / "logic").mkdir()
+    (pack / "logic/read.ts").write_text(f"export function read(p: any): any {{ {read} }}")
+    (pack / "logic/rules.ts").write_text(f"export function nextMove(s: any): any {{ {rules} }}")
+    edit(pack / "pack.json", lambda d: d.update(actions=["tap", "swipe"]))
+    edit(pack / "flow.json", lambda d: d["screens"]["board"].update(do={"logic": {"region": REGION, **more}}))
+
+
+@pytest.mark.parametrize("anchor, down", [("top", 0), ("center", 30), ("bottom", 60)])
+def test_pack_code_on_a_taller_phone_with_more_pixels(play, pack, tmp_path, anchor, down):
+    b, g, r = (int(v) for v in LOOKS["board"][0, 0])
+    see = "const i = 10 * p.width + 10; return [p.width, p.height, p.data.length, ...p.data.slice(i * 4, i * 4 + 4)];"
+    rules = f"if (String(s) !== '50,40,8000,{r},{g},{b},255') throw s; return [{{ tap: [15.9, 15] }}, {{ swipe: [0, 1, 49, 39] }}];"
+    with_logic(pack, rules, see, anchor=anchor)
+
+    def start_on_the_board(d):
+        d["tasks"]["play"]["start"] = "board"
+        d["screens"]["board"]["when"]["anchor"] = anchor
+
+    edit(pack / "flow.json", start_on_the_board)
+    game = Game()
+    image = drawn({"board"}, height=260, move=lambda x, y: (x, y + down))
+    twice = encoded(cv2.resize(image, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST))
+    game.screenshot = lambda: twice
+    result = play(game)
+    assert result.result == "stuck", result
+    on_phone = lambda *at: tuple(2 * n + 1 for n in at)  # noqa: E731
+    assert game.sent[1][1:] == ("tap", *on_phone(65, 25 + down))
+    assert game.sent[2][1:] == ("swipe", *on_phone(50, 11 + down, 99, 49 + down))
+    acted = [s["action"] for s in log(tmp_path)[2] if s["action"]]
+    assert acted[0] == {"logic": [{"tap": [65, 25 + down]}, {"swipe": [[50, 11 + down], [99, 49 + down]]}]}
+
+
+def test_a_region_that_is_not_wholly_on_the_screen(play, pack):
+    with_logic(pack, anchor="bottom")
+    game = Game()
+    game.screenshot = lambda: encoded(drawn({"board"}, height=180))
+    r = play(game)
+    assert r.result == "stopped" and "not wholly on the screen" in r.reason and not game.taps()
+
+
+def test_pack_code_wins_and_is_counted(play, pack):
+    with_logic(pack)
+    game = Game()
+    r = play(game, 2)
+    assert (r.result, r.count, game.won, len(game.taps())) == ("done", 2, 2, 4)
+
+
+def test_no_moves_yet_changes_nothing(play, monkeypatch, pack, tmp_path):
+    """The level is won by a move, but the won screen comes late and the code answers [] until then."""
+    with_logic(pack)
+    game, asked = Game(), []
+    tap = game.tap
+
+    def late(x, y):
+        tap(x, y)
+        if game.screen == "won":
+            game.screen, game.next = "board", (game.time() + 4, "won")
+
+    def ask(*_):
+        asked.append(game.time())
+        return [("tap", [15, 15])] if len(asked) == 1 else []
+
+    game.tap = late
+    monkeypatch.setattr(runner.sandbox, "ask", ask)
+    r = play(game, 1)
+    assert (r.result, r.count, len(game.taps())) == ("done", 1, 2)
+    assert len(asked) > 4 and len([s for s in log(tmp_path)[2] if s["action"]]) == 2
+    assert asked[2] - asked[1] < 1  # no pause of 2 s
+
+
+def test_code_that_never_moves_is_stuck(play, pack, monkeypatch):
+    with_logic(pack)
+    monkeypatch.setattr(runner.sandbox, "ask", lambda *_: [])
+    r = play(Game())
+    assert (r.result, r.count) == ("stuck", 0) and "board" in r.reason
+
+
+@pytest.mark.parametrize("sent", [0, 1])
+def test_another_app_while_code_thinks_or_between_two_moves(play, pack, monkeypatch, sent):
+    with_logic(pack)
+    game = Game()
+    tap = game.tap
+
+    def ask(*_):
+        if sent == 0:
+            game.front_app = "com.android.vending"
+        return [("tap", [1, 1]), ("tap", [15, 15])]
+
+    def touched(x, y):
+        tap(x, y)
+        if len(game.taps()) == 2:
+            game.front_app = "com.android.vending"
+
+    game.tap = touched
+    monkeypatch.setattr(runner.sandbox, "ask", ask)
+    r = play(game)
+    assert r.result == "stopped" and "com.android.vending" in r.reason
+    assert len(game.taps()) == 1 + sent and game.won == 0
+
+
+def test_one_bad_move_sends_none(play, pack):
+    with_logic(pack, "return [{ tap: [15, 15] }, { tap: [50, 15] }];")
+    game = Game()
+    r = play(game)
+    assert r.result == "stopped" and "outside its region" in r.reason and len(game.taps()) == 1 and game.won == 0
+
+
+def test_pack_code_is_refused_before_the_phone_is_touched(play, pack, monkeypatch):
+    with_logic(pack)
+    monkeypatch.setattr(runner.sandbox.sys, "platform", "darwin")
+    game = Game()
+    r = play(game)
+    assert r.result == "stopped" and "only run on Linux" in r.reason and not game.sent
+
+
+def test_ctrl_c_while_code_thinks_leaves_no_process(play, pack, monkeypatch):
+    with_logic(pack, "while (true) {}")
+    processes, popen = [], subprocess.Popen
+
+    def started(*args, **kw):
+        processes.append(popen(*args, **kw))
+        threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGINT)).start()
+        return processes[-1]
+
+    monkeypatch.setattr(runner.sandbox.subprocess, "Popen", started)
+    game = Game()
+    r = play(game)
+    assert (r.result, r.reason) == ("stopped", "stopped by the user") and len(game.taps()) == 1
+    assert [p.returncode for p in processes] == [-signal.SIGKILL]
+
+
 # --- The log --------------------------------------------------------------------------------------------------
 
 
@@ -413,7 +551,6 @@ def home(**fields):
         (lambda d: None, ["--set", "levels=٣"], "from 1 to 100"),
         (lambda d: None, ["--set", "lives=1"], "no setting lives"),
         (home(when={"text": "Play", "region": [0, 0, 9, 9]}), [], "reading text"),
-        (home(do={"logic": {"region": [0, 0, 9, 9]}}), [], "pack code"),
         (home(do={"shell": "id"}), [], "the pack is refused: flow.json"),
     ],
 )

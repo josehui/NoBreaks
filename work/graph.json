@@ -171,6 +171,32 @@
       ],
       "needs_local_data": true,
       "notes": "Runs on the home computer. This is the first contact with a real game, so expect to find gaps in the format; changing the format needs a change to docs/design.md too. | blocked: parked: done by the agent that has the phone connection, not by the loop"
+    },
+    {
+      "id": "M0-02",
+      "milestone": "M0",
+      "title": "We know how often the phone connection drops in 24 hours",
+      "tier": "T3",
+      "deps": [
+        "M0-01"
+      ],
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "acceptance": [
+        "docs/phone-check.md gives the number and length of connection losses in 24 hours and how each came back",
+        "It states the final decision: keep Appium or switch to adb, with the reason"
+      ],
+      "verify": [
+        "grep -q '24 hours' docs/phone-check.md",
+        "manual: the Director agrees with the decision"
+      ],
+      "touches": [
+        "docs/phone-check.md",
+        "docs/decisions/**"
+      ],
+      "needs_local_data": true,
+      "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC."
     }
   ]
 }

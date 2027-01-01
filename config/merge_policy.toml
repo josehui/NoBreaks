@@ -63,7 +63,7 @@ max_rounds = 3
 
 # --- Loop: read by `harness loop` ------------------------------------------------------------------------
 [global]
-automerge_enabled = false     # turn on once you trust the reviewer's verdicts on this repo
+automerge_enabled = true      # false = the loop only reports what it would merge
 freeze = false
 automerge_hours = ""          # e.g. "07:00-23:00"; empty = any time
 timezone = "UTC"

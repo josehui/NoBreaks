@@ -202,6 +202,9 @@ export function read(picture: { width: number; height: number; data: Uint8Array 
 export function nextMove(state: State): ({ tap: [number, number] } | { swipe: [number, number, number, number] })[]
 ```
 
+An empty list means: nothing to do yet, look again. Code uses it while something on the screen still moves. The moves of one answer are
+sent in order, without a new screenshot in between. The first real pack needs both.
+
 Keeping these apart means a new look needs a change only in `read.ts`, while the solved rules stay as they are. Most simple
 packs need neither file.
 

@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "id": "nobreaks/tiles",
+  "version": "1.0.0",
+  "title": "Fake game: match the colour",
+  "author": "nobreaks",
+  "licence": "CC0-1.0",
+  "apps": [
+    {
+      "package": "org.nobreaks.fakegame",
+      "tested_versions": [
+        "1.0"
+      ]
+    }
+  ],
+  "screen": {
+    "orientation": "portrait",
+    "short_side": 720,
+    "long_side": 1600
+  },
+  "languages": [
+    "en"
+  ],
+  "tested_on": [
+    {
+      "android": 14,
+      "size": "1080x2400"
+    }
+  ],
+  "actions": [
+    "tap"
+  ],
+  "settings": {
+    "levels": {
+      "type": "integer",
+      "default": 3,
+      "min": 1,
+      "max": 100,
+      "label": "Levels to play"
+    }
+  }
+}

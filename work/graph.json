@@ -1,7 +1,176 @@
 {
   "version": 1,
   "milestones": [
-    "M0"
+    "M0",
+    "M1"
   ],
-  "tasks": []
+  "tasks": [
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M0-01",
+      "milestone": "M0",
+      "title": "We know how fast and reliable Appium is on the real phone",
+      "tier": "T2",
+      "deps": [],
+      "acceptance": [
+        "docs/phone-check.md gives, for Appium and for plain adb over Wi-Fi: how many of 100 screenshots and 100 taps succeeded, and the median and slowest time of each",
+        "It gives the number and length of connection losses in 24 hours, including what was needed to reconnect",
+        "It states a decision: keep Appium or switch to adb, with the reason",
+        "It contains no account data, phone address or serial number"
+      ],
+      "verify": [
+        "test -s docs/phone-check.md",
+        "! grep -nE '(^|[^0-9])(100\\.[0-9]+|192\\.168|10\\.[0-9]+)\\.[0-9]+\\.[0-9]+' docs/phone-check.md",
+        "manual: the Director reads the numbers and agrees with the decision"
+      ],
+      "touches": [
+        "docs/phone-check.md",
+        "docs/decisions/**"
+      ],
+      "needs_local_data": true,
+      "notes": "Needs the phone, so the Director and an agent do it together on the home computer. Taps go to a harmless place, such as an empty part of the home screen. The measuring script is thrown away. Puzzle games wait for the player, so about one second per step is good enough; lost connections matter more than speed."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M1-01",
+      "milestone": "M1",
+      "title": "`nobreaks check` tells whether a pack is valid and harmless",
+      "tier": "T1",
+      "deps": [],
+      "acceptance": [
+        "`nobreaks check <folder>` exits 0 for a good pack",
+        "For a bad pack it exits 1 and prints `ERROR <file>: <what is wrong>` without a stack trace",
+        "Everything listed in tests/accept/m1_01_check.py is refused, among them commands as actions, files outside the pack, links, unknown fields and app stores or phone settings as the app"
+      ],
+      "verify": [
+        "uv run python tests/accept/m1_01_check.py"
+      ],
+      "touches": [
+        "pyproject.toml",
+        "uv.lock",
+        "src/nobreaks/**",
+        "tests/unit/**"
+      ],
+      "notes": "Pack format: docs/design.md. Packs will be shared between strangers, so a check that lets something through is worse than one that is too strict: allow known things, do not look for bad ones. Creates the Python project (3.12, uv, command `nobreaks`, pytest as a dev dependency)."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M1-02",
+      "milestone": "M1",
+      "title": "`nobreaks run` plays a pack through Appium and knows when it is stuck",
+      "tier": "T1",
+      "deps": [
+        "M1-01"
+      ],
+      "acceptance": [
+        "`nobreaks run <folder> [task] [--set name=value] [--appium URL] [--json]` plays the fake game to the requested count",
+        "The last line with --json is `{result, reason, count, ai_calls}`; result is done, stuck or stopped; the exit code is 0 only for done",
+        "An unknown screen, or taps that bring no progress, end as stuck, with a true count",
+        "Each run leaves its steps and screenshots under $NOBREAKS_HOME/runs (default ~/.nobreaks)"
+      ],
+      "verify": [
+        "uv run python tests/accept/m1_02_run.py"
+      ],
+      "touches": [
+        "pyproject.toml",
+        "uv.lock",
+        "src/nobreaks/**",
+        "tests/unit/**"
+      ],
+      "notes": "Running order and recovery: docs/design.md, `Running`. Keep the app's data between sessions (noReset), or the player loses progress and login. Not for a real phone until M1-04 is done. Reading text from the screen is left out; say so clearly if a pack needs it."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M1-03",
+      "milestone": "M1",
+      "title": "Pack code chooses moves and can do nothing else",
+      "tier": "T1",
+      "deps": [
+        "M1-02"
+      ],
+      "acceptance": [
+        "A pack with read.ts and rules.ts wins the colour game with no wrong tap",
+        "Pack code cannot read or write files, use the network, load other code, start programs or read the environment",
+        "Code that never ends, fills the memory or returns something other than valid moves stops the run within 40 seconds, with no tap from it"
+      ],
+      "verify": [
+        "uv run python tests/accept/m1_03_logic.py"
+      ],
+      "touches": [
+        "pyproject.toml",
+        "uv.lock",
+        "src/nobreaks/**",
+        "tests/unit/**"
+      ],
+      "notes": "Deno from PyPI, with no permissions, and with a memory and time limit. Note that Deno loads static imports without asking for permission, so those need to be switched off as well. A second layer of isolation comes before packs are imported from others (M5)."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M1-04",
+      "milestone": "M1",
+      "title": "The runner never taps in another app",
+      "tier": "T0",
+      "deps": [
+        "M1-02"
+      ],
+      "acceptance": [
+        "Before every touch, the app in front is one the pack names; otherwise nothing is sent",
+        "When the Google Play purchase window opens during a run, no tap is sent, the run ends as stopped, and the reason names the app",
+        "A pack cannot weaken this, whatever its screens match"
+      ],
+      "verify": [
+        "uv run python tests/accept/m1_04_guard.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**"
+      ],
+      "notes": "T0 because a wrong tap can spend money. The check belongs at the single place where touches leave the runner, so later features such as AI rescue cannot go around it. Ads that open another app also stop the run for now; returning to the game is part of M2."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M1-05",
+      "milestone": "M1",
+      "title": "A hand-written pack plays a real game on the real phone",
+      "tier": "T1",
+      "deps": [
+        "M0-01",
+        "M1-03",
+        "M1-04"
+      ],
+      "acceptance": [
+        "One real puzzle game is played 10 runs in a row to its success check with no AI calls; runs interrupted by an advert are repeated and counted separately",
+        "The pack and its screenshots are in the private pack repo, not here",
+        "docs/first-game.md records the time per step, failed runs and their causes, and how often adverts interrupted",
+        "Nothing in src/nobreaks names the game"
+      ],
+      "verify": [
+        "uv run python tests/accept/m1_01_check.py",
+        "uv run python tests/accept/m1_02_run.py",
+        "uv run python tests/accept/m1_03_logic.py",
+        "uv run python tests/accept/m1_04_guard.py",
+        "test -s docs/first-game.md",
+        "manual: the Director watches one full run on the phone"
+      ],
+      "touches": [
+        "docs/first-game.md",
+        "src/nobreaks/**",
+        "tests/unit/**"
+      ],
+      "needs_local_data": true,
+      "notes": "Runs on the home computer. This is the first contact with a real game, so expect to find gaps in the format; changing the format needs a change to docs/design.md too."
+    }
+  ]
 }

@@ -9,7 +9,9 @@ mkdir -p .logs
 STEPS=(
   "graph|scripts/harness graph check"
   "docs|scripts/harness docs-check"
-  # "tests|<your test command>"   <- nothing tests this project yet
+  "private|! git ls-files --cached --others --exclude-standard | grep -iE '\\.(nbpack|png|jpe?g|webp|mp4)$' | grep -v '^tests/'"
+  "accept|python3 tests/accept/regress.py"
+  "tests|[ ! -f pyproject.toml ] || uv run --quiet pytest -q"
 )
 failed=()
 for step in "${STEPS[@]}"; do

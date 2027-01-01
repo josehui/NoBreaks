@@ -1,0 +1,365 @@
+# NoBreaks design
+
+Status: draft for the Director's review. What we build and why: [prd.md](prd.md).
+
+## Overview
+
+```mermaid
+flowchart LR
+  U[CLI or web page] --> R[Runner]
+  R <--> AP[Appium server] <--> D[Android phone]
+  P[(Pack)] --> R
+  R <--> S[Sandbox: pack code]
+  R -- stuck --> AI[User's AI endpoint]
+  AI -- one action --> R
+  R --> L[(Run log and incidents)]
+  L --> A[Learn and repair loop]
+  A <--> AI
+  A --> G{Tests and approval}
+  G -- pass --> P
+```
+
+The runner works on an always-on computer on the same network as the phone. You reach it from elsewhere over a private network
+such as Tailscale. Full-size screenshots stay at home: one uncompressed 1080x2400 frame is about 10 MB.
+
+## Does the approach work?
+
+|Evidence|Result|
+|---|---|
+|[ExecDroid](https://arxiv.org/abs/2612.36465), normal apps|Reusing compiled programs cut latency by over 83% and tokens by over 99% against an agent that decides every step|
+|[SIGame](https://arxiv.org/abs/2611.24590), 170 game tasks|Code written between attempts reached 47.8% mean progress; a trained model playing live reached 30.9%|
+|[NthGame](https://haochen2115.github.io/nthgame-report), 10 browser games|Agents improved only when they stored experience as code|
+
+NthGame also shows the limits. Code that reads the screen broke when colours changed. One program scored anywhere from 0.38 to 1.0
+on the same seeds, so one good run proves little. Little carried over between games.
+
+## Framework choice
+
+**Decision: [Appium](https://github.com/appium/appium) controls the phone. We build only the layer above it.** Appium is the
+common open-source choice for testing mobile apps, and it works on apps whose code we do not own.
+Short record: [decisions/0001-appium.md](decisions/0001-appium.md).
+
+|Part|Use|Licence|
+|---|---|---|
+|**Appium 4** with its UiAutomator2 driver|Screenshots, taps, swipes, opening apps, which app is in front, buttons of normal apps|Apache-2.0|
+|[OpenCV](https://github.com/opencv/opencv)|Find images and colours in a screenshot|Apache-2.0|
+|[Tesseract](https://github.com/tesseract-ocr/tesseract)|Read text in a screenshot, including Chinese|Apache-2.0|
+|[Deno](https://github.com/denoland/deno)|Run pack code without file or network access|MIT|
+
+**What we build:** the pack format, the run loop, stuck detection and rescue, learning and repair, and safe export and import.
+None of the tools below provides these together.
+
+**Why OpenCV directly, when Appium has an [images plugin](https://github.com/appium/appium/tree/master/packages/images-plugin)?**
+The plugin is made for finding one image at a time on a live phone. We check many images against one screenshot, and we test packs
+against saved screenshots with no phone connected. The plugin also uses OpenCV, so this is the same method.
+
+### How we use Appium
+
+- Connect to the phone over Wi-Fi through adb, which Appium uses underneath.
+- Keep the app's data between runs (`noReset`), so the user stays logged in and progress is not lost.
+- Listen only on the runner computer. Appium's shell command feature is off by default and stays off.
+- Use fixed versions of Appium and its driver, and upgrade on purpose.
+- If normal screenshots are too slow, use the driver's
+  [live JPEG stream](https://github.com/appium/appium-uiautomator2-driver/blob/master/docs/guides/mjpeg.md). JPEG loses detail, so
+  image matching must be tested again with it.
+
+**Costs we accept:** the runner computer needs Node.js, a Java Development Kit and the Android SDK, and Appium installs a helper
+app on the phone. Android 8 is the oldest supported version. This is acceptable for us, but an installer must hide it from customers.
+
+### Alternatives checked
+
+|Tool|Made for|Why not the base|
+|---|---|---|
+|Espresso, XCUITest|Developers testing their own app|Meant for teams that own the app's code|
+|[Detox](https://github.com/wix/Detox), [Patrol](https://github.com/leancodepl/patrol)|React Native and Flutter teams|Same reason|
+|[AltTester](https://alttester.com/docs/sdk/latest/pages/get-started.html)|Game studios|Must be built into the game|
+|[Maestro](https://docs.maestro.dev)|Simple, readable app tests|Depends mainly on screen elements, which most games do not provide|
+|[mobilerun](https://github.com/droidrun/mobilerun)|AI agents using normal apps|Its replays use recorded coordinates, so they do not adapt|
+|[mobile-mcp](https://github.com/mobile-next/mobile-mcp)|AI agents|AI decides every step, which is what we want to avoid|
+|[Airtest](https://github.com/AirtestProject/Airtest)|Game testing by image|Works on any game, but the Director prefers a non-Chinese base; no learning, repair or sandbox|
+|[MaaFramework](https://github.com/MaaXYZ/MaaFramework)|Game bots|Most complete for games. Same preference, and its packs can run commands on the computer, which is unsafe to share|
+|adb alone|Developers|Fewest parts, but we would maintain more and support only Android. **Fallback if Appium fails the phone check**|
+
+Games are the hard case: Unity and Unreal games
+[do not show their buttons to these tools by default](https://docs.saucelabs.com/mobile-apps/automated-testing/appium/appium-for-games/index.html).
+That is why packs recognise images first.
+
+### Quick check of the chosen parts
+
+Measured on the development server with generated images. **No phone, game, AI or Appium was used.**
+
+|Operation|Median time|
+|---|---|
+|Find an image in a full 720x1600 frame|108 ms|
+|Find it in a small region|3 ms|
+|Read one short line of clear text, English / Traditional Chinese model|11 / 17 ms|
+|Send a full frame to sandboxed code and get an answer|85 ms|
+|Start the sandbox|159 ms, once per run|
+
+Inside the sandbox, attempts to read a file, write a file, use the network, start a program and read an environment variable
+were all refused. Tesseract is likely to do worse on decorative game text; packs should prefer images for buttons and use text
+reading mainly for numbers.
+
+## Pack: the shareable automation
+
+A pack is a folder while in use and one ZIP file, `<name>-<version>.nbpack`, when shared.
+
+```text
+water-sort/
+  pack.json          identity, permissions, settings, tested phones
+  flow.json          screens, actions and goals
+  images/*.png       small pictures to look for
+  logic/read.ts      optional: picture of the game board -> game state
+  logic/rules.ts     optional: game state -> next move
+  tests/cases.json   which screen each test picture should match
+  tests/frames/*.png full screenshots for tests; not exported by default
+  README.md          what it does, its limits, how to start
+```
+
+### `pack.json`
+
+```json
+{
+  "format": 1,
+  "id": "josehui/water-sort",
+  "version": "1.2.0",
+  "title": "Water sort: play levels",
+  "author": "josehui",
+  "licence": "CC-BY-4.0",
+  "apps": [{ "package": "com.example.watersort", "tested_versions": ["3.4.1"] }],
+  "screen": { "orientation": "portrait", "short_side": 720, "long_side": 1600 },
+  "languages": ["en"],
+  "tested_on": [{ "android": 14, "size": "1080x2400" }],
+  "actions": ["tap", "swipe", "back"],
+  "settings": {
+    "levels": { "type": "integer", "default": 10, "min": 1, "max": 100, "label": "Levels to play" }
+  }
+}
+```
+
+Values chosen by the user are saved outside the pack, so they are never exported.
+
+### `flow.json`
+
+```json
+{
+  "tasks": {
+    "play": {
+      "start": "home",
+      "count": "level_done",
+      "done": { "count_reaches": "$levels" },
+      "stuck_after_seconds": 60
+    }
+  },
+  "screens": {
+    "home": {
+      "when": { "image": "play.png", "region": [180, 1250, 360, 180], "anchor": "bottom" },
+      "do": { "tap": "match" },
+      "next": ["board"]
+    },
+    "board": {
+      "when": { "text": "^Level \\d+$", "region": [0, 0, 400, 120], "anchor": "top" },
+      "do": { "logic": { "region": [40, 300, 640, 900], "anchor": "center" } },
+      "next": ["board", "level_done"]
+    },
+    "level_done": {
+      "when": { "image": "next.png", "region": [180, 1000, 360, 200], "anchor": "center" },
+      "do": { "tap": "match" },
+      "next": ["board", "home"]
+    }
+  },
+  "popups": {
+    "rate_us": {
+      "when": { "image": "rate_close.png", "region": [560, 300, 160, 160], "anchor": "center" },
+      "do": { "tap": "match" }
+    }
+  }
+}
+```
+
+Besides `image` and `text`, a screen in a normal app can be recognised by `element`, which Appium finds by its label or ID. This is
+planned after games work.
+
+|Field|Meaning|
+|---|---|
+|`when`|`image` or `text` to find inside `region` (`[x, y, width, height]`). `threshold` is optional: how close an image must be, from 0 to 1, normally 0.85|
+|`do`|One of `tap` (`"match"` or `[x, y]`), `swipe` (`[x1, y1, x2, y2]`), `back`, `wait` (milliseconds) or `logic`|
+|`next`|Screens to look for first|
+|`count`|The screen whose appearances are counted. The count is also the sign of progress|
+|`stuck_after_seconds`|The run is stuck if the count has not grown for this long|
+
+There is no action for running commands. Unknown fields are errors. `nobreaks check` tests both files, and every run does so first.
+
+### Pack code
+
+```ts
+// read.ts: gets only the picture of the region named in flow.json. data is RGBA, row by row.
+export function read(picture: { width: number; height: number; data: Uint8Array }): State
+// rules.ts: gets only the state. Moves use positions inside the same region.
+export function nextMove(state: State): ({ tap: [number, number] } | { swipe: [number, number, number, number] })[]
+```
+
+Keeping these apart means a new look needs a change only in `read.ts`, while the solved rules stay as they are. Most simple
+packs need neither file.
+
+### Working on different phones
+
+- Frames are scaled to the pack's `short_side`. Regions are written for its `long_side`. On a taller or shorter screen, a region with
+  `anchor` `top` stays, `bottom` moves by the whole difference, and `center` by half of it. Without an anchor, `top` is used.
+- Packs state their languages. Prefer images over words where possible.
+- Different phones can still fail, for example because of notches or other layouts. Import handles this by testing and repairing.
+
+## Running
+
+Each step:
+
+1. Take a screenshot. Check that an app named by the pack is in front; otherwise do not tap.
+2. Check the expected screens first, then pop-ups, then all other screens. This lets a run continue from an unexpected place.
+3. Do the screen's action. Save the screenshot and action to the log.
+4. Check progress. Finish when the goal is reached.
+
+If no screen matches, several repeats bring no progress, or the app closes:
+
+|Level|Action|AI calls|
+|---|---|---|
+|1|Press back, then restart the app|0|
+|2|Ask AI for one action: `tap`, `swipe`, `back`, `wait` or `give_up`|1 per try; stop after 5 failed tries on one screen|
+|3|Stop safely, notify, save an incident for repair|0|
+
+A pack never changes during a run.
+
+## Learning and repair
+
+**Decision: a small built-in loop, not an outside coding agent.** Customers have only an AI
+endpoint, and an imported pack may contain text that tries to mislead the AI. A general coding agent can run any command; our
+loop can do only this:
+
+`look`, `tap`, `swipe`, `back`, `find_image`, `read_text`, `cut_image`, `write_pack_file`, `run_tests`, `try_run`, `ask_user`
+
+**Learn:** confirm the goal with the user, explore, name the screens, write the pack, try it, and revise until it reaches the goal.
+
+**Repair:** decide whether navigation, reading or rules broke, then make the smallest change.
+
+A new version must pass, in this order:
+
+1. Both JSON files are valid, and the pack asks for no new permission.
+2. Every test picture matches the right screen and no other.
+3. The picture that caused the incident is now recognised.
+4. Three trial runs finish without AI help at that screen.
+5. A person approves it. After 10 correct repairs, changes without code may skip this step. Code and permissions never do.
+
+If the next 10 runs are worse than the previous 10, the old version returns.
+
+## Export and import
+
+### Export
+
+```text
+nobreaks export water-sort
+```
+
+1. Run the pack's tests.
+2. Collect only known file types. Leave out settings, logs, keys and full screenshots.
+3. Flag text in images that looks like an email address, phone number or ID. Automatic checks can miss things, so the user
+   also reviews every image.
+4. Write the ZIP file with a list of file hashes.
+
+Full screenshots can be added by choice. Without them, the receiver builds their own test pictures from their first good runs.
+
+### Import
+
+```text
+nobreaks import water-sort-1.2.0.nbpack
+```
+
+1. **Check the file:** size limits, allowed file types, no paths outside the folder, no links, hashes match, valid JSON.
+2. **Show a summary:** app, actions, author (marked as unverified), tested phones, and whether it contains code. The user accepts
+   or cancels.
+3. **Install** it as a read-only version. Nothing runs yet.
+4. **Check the phone:** is the app installed, and are the version, language and screen size among those tested?
+5. **Trial run** with the user watching. If a screen is not recognised, offer a repair.
+
+Hashes detect damage, not a dishonest author. Signatures come with a catalogue.
+
+### Versions and local repairs
+
+```text
+packs/josehui/water-sort/
+  1.2.0/            as imported, never changed
+  1.2.0+local.1/    repaired for this phone
+  1.3.0/            update from the author
+```
+
+Updating installs the new version next to the old one, tests it on this phone, and then switches. Going back means choosing the old
+folder. Combining local repairs with an update is not automatic in the first version; the new version is repaired again if needed.
+
+## Security
+
+|Threat|Protection|
+|---|---|
+|Pack code attacks the computer|Deno with no permissions, no package downloads, a memory limit and a time limit per call. Deno itself [advises more than one layer](https://docs.deno.com/runtime/fundamentals/security/), so add operating-system isolation before release 2|
+|Pack acts in another app|Taps are allowed only while a named app is in front. Settings, app stores and payment apps can never be named|
+|Accidental purchase|The Google Play purchase window belongs to another app, so taps are blocked. In-game prices are checked before AI-chosen taps. Use an account with no payment method|
+|Text on screen or in a pack misleads the AI|The AI can use only the listed tools, and each answer is checked in code|
+|Private data in shared files|Settings stay outside packs; images are reviewed before export|
+|Screenshots sent to AI|Only to the user's own endpoint, and logged. Use a phone with no personal accounts|
+|Someone else controls the phone|Never expose adb or Appium to the internet. Appium listens only on the runner computer|
+|Leaked AI key|Stored outside packs, readable only by the user, never logged|
+
+## Storage and commands
+
+Files, not a database. Git is not required on the user's computer.
+
+```text
+~/.nobreaks/  config.toml  packs/  settings/  runs/<time>/{run.json, steps.jsonl, frames/, incidents/}
+```
+
+```text
+nobreaks devices | ai-check
+nobreaks learn <app> --goal "..."
+nobreaks run <pack> [task] [--set levels=20]
+nobreaks test <pack>
+nobreaks repair <incident> | approve <version> | rollback <pack>
+nobreaks export <pack> | import <file>
+nobreaks status | stop | usage
+```
+
+Python 3.12 for the runner; TypeScript only for pack code. One run per phone at a time. Screenshots of good runs are deleted after
+7 days. The web page uses the same functions as the commands.
+
+Our own packs live in a separate private repo. Checks in this public repo reject `.nbpack` files and screenshots outside the
+test games.
+
+We install Node.js, Java, the Android SDK, Appium and its driver by hand for now, and `nobreaks devices` reports what is missing.
+Before shipping an installer, check the download terms for the Android SDK tools.
+
+## Testing
+
+- **Fake games in CI:** small generated games with a fake phone. Each has variants: moved button, new colours, new pop-up, changed
+  rule. This tests adaptation without a phone.
+- **Bad packs in CI:** path tricks, oversized files, code that reads files or never ends, and packs that tap another app.
+- **Recorded AI answers in CI**, so tests are free and repeatable. A real endpoint is used before each release.
+- **Real phone:** run by hand at each milestone, and after every Appium upgrade.
+
+## Milestones
+
+|#|Deliver|Done when|
+|---|---|---|
+|M0|Phone check|100 screenshots and taps succeed through Appium over Wi-Fi; screenshot and tap times are compared with plain adb; dropped connections over 24 hours are recorded; the result confirms Appium or switches to adb|
+|M1|Pack format, runner, sandbox, fake games|A hand-written pack plays a fake game and one real game 10 times in a row without AI; bad packs are stopped|
+|M2|Learning and rescue|A real game is learned from a goal with no manual edits; an unseen pop-up is passed through 9router|
+|M3|Repair, approval, rollback|At least 80% of fake-game variants are repaired with no manual edits|
+|M4|Adaptation proof|Three real games of different types work with no change to the tool. **Stop or rethink here if not**|
+|M5|Export and import|Another person imports a pack on a different phone and runs it in under 15 minutes|
+|M6|Web page, schedule, notifications|A run is started, watched and stopped from a phone browser|
+
+M0 to M4 form release 1. M5 and M6 form release 2.
+
+## Open points
+
+|#|Question|Settled by|
+|---|---|---|
+|1|Is Appium fast and stable enough over Wi-Fi?|M0|
+|2|Does Tesseract read real game numbers well enough?|M1|
+|3|Which AI models learn well enough, and at what cost?|M2|
+|4|How often do imported packs work on another phone without repair?|M5|

@@ -11,19 +11,19 @@
       "pr": null,
       "id": "M0-01",
       "milestone": "M0",
-      "title": "We know how fast and reliable Appium is on the real phone",
+      "title": "We know how fast Appium is on the real phone",
       "tier": "T2",
       "deps": [],
       "acceptance": [
-        "docs/phone-check.md gives, for Appium and for plain adb over Wi-Fi: how many of 100 screenshots and 100 taps succeeded, and the median and slowest time of each",
-        "It gives the number and length of connection losses in 24 hours, including what was needed to reconnect",
-        "It states a decision: keep Appium or switch to adb, with the reason",
+        "docs/phone-check.md gives, for Appium and for plain adb over Wi-Fi: how many of at least 100 screenshots and 100 taps succeeded, and the median and slowest time of each",
+        "It explains the phone settings that were needed",
+        "It says whether speed allows Appium",
         "It contains no account data, phone address or serial number"
       ],
       "verify": [
         "test -s docs/phone-check.md",
         "! grep -nE '(^|[^0-9])(100\\.[0-9]+|192\\.168|10\\.[0-9]+)\\.[0-9]+\\.[0-9]+' docs/phone-check.md",
-        "manual: the Director reads the numbers and agrees with the decision"
+        "manual: a reader can repeat the phone settings from the text"
       ],
       "touches": [
         "docs/phone-check.md",
@@ -118,14 +118,15 @@
       "pr": null,
       "id": "M1-04",
       "milestone": "M1",
-      "title": "The runner never taps in another app",
-      "tier": "T0",
+      "title": "The runner never taps in another app or on the lock screen",
+      "tier": "T1",
       "deps": [
         "M1-02"
       ],
       "acceptance": [
-        "Before every touch, the app in front is one the pack names; otherwise nothing is sent",
+        "Before every touch, the app in front is one the pack names and the phone is not locked; otherwise nothing is sent",
         "When the Google Play purchase window opens during a run, no tap is sent, the run ends as stopped, and the reason names the app",
+        "When the phone locks during a run, no tap is sent, the run ends as stopped, and the reason says so",
         "A pack cannot weaken this, whatever its screens match"
       ],
       "verify": [
@@ -135,7 +136,7 @@
         "src/nobreaks/**",
         "tests/unit/**"
       ],
-      "notes": "T0 because a wrong tap can spend money. The check belongs at the single place where touches leave the runner, so later features such as AI rescue cannot go around it. Ads that open another app also stop the run for now; returning to the game is part of M2."
+      "notes": "A wrong tap can spend money. On the real phone Appium went on naming the game as the app in front while the lock screen covered it, so both must be asked (`mobile: isLocked`). The check belongs at the single place where touches leave the runner, so later features such as AI rescue cannot go around it. Ads that open another app also stop the run for now; returning to the game is part of M2. Was T0; the Director lowered it to T1 for the night of 2027-01-01 by approving the plan PR, because the first real game has no purchases and no adverts."
     },
     {
       "status": "blocked",
@@ -162,7 +163,7 @@
         "uv run python tests/accept/m1_03_logic.py",
         "uv run python tests/accept/m1_04_guard.py",
         "test -s docs/first-game.md",
-        "manual: the Director watches one full run on the phone"
+        "manual: the Director watches one full run, live or as a recording in the private pack repo"
       ],
       "touches": [
         "docs/first-game.md",

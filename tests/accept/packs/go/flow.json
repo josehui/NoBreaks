@@ -1,0 +1,70 @@
+{
+  "tasks": {
+    "play": {
+      "start": "home",
+      "count": "won",
+      "done": {
+        "count_reaches": "$levels"
+      },
+      "stuck_after_seconds": 8
+    }
+  },
+  "screens": {
+    "home": {
+      "when": {
+        "image": "play.png",
+        "region": [
+          160,
+          1260,
+          400,
+          240
+        ],
+        "anchor": "bottom"
+      },
+      "do": {
+        "tap": "match"
+      },
+      "next": [
+        "board"
+      ]
+    },
+    "board": {
+      "when": {
+        "image": "go.png",
+        "region": [
+          160,
+          1260,
+          400,
+          240
+        ],
+        "anchor": "bottom"
+      },
+      "do": {
+        "tap": "match"
+      },
+      "next": [
+        "won",
+        "board"
+      ]
+    },
+    "won": {
+      "when": {
+        "image": "next.png",
+        "region": [
+          160,
+          1260,
+          400,
+          240
+        ],
+        "anchor": "bottom"
+      },
+      "do": {
+        "tap": "match"
+      },
+      "next": [
+        "board"
+      ]
+    }
+  },
+  "popups": {}
+}

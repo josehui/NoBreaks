@@ -1,7 +1,11 @@
 # NoBreaks
 
-Automates playing mobile games; web games may follow later. Two people contribute, each running agents on their own machine.
-Target games, devices and stack are not decided yet: ask the Director.
+Learns repeated tasks in mobile games and apps, runs them on a real Android phone without AI, and repairs them when the screen changes.
+Two people contribute, each running agents on their own machine. What and why: `docs/prd.md`. How: `docs/design.md`.
+
+- This repo is public. Game packs, screenshots of real apps and account details go to the private pack repo, never here.
+- No code here may be written for one particular game.
+- `tests/accept/` judges the work and is changed only in a `plan` PR.
 
 <!-- harness:begin -->
 ## How work happens here

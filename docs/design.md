@@ -293,6 +293,11 @@ Each question holds a picture and the tools of the moment, and expects one tool 
 - Every answer is checked in code: known tool, right arguments, place inside the picture. A wrong one is never carried out.
 - Touches go through the same guard as those of a pack ([Before every touch](#before-every-touch)). It asks again after the AI has answered.
 - Calls and tokens are counted from what the endpoint reports, as `ai_calls`, `tokens_in` and `tokens_out`. The key is never logged or shown.
+- Errors never quote a setting or the endpoint, because either can hold the key. They give the HTTP status and the likely causes. An answer
+  that holds the key is refused.
+- The key and the pictures go only to `url`: no proxy is used, and no redirect is followed. Nothing is asked twice by itself.
+
+`nobreaks ai-check` shows the model a blue square and asks for its colour with a tool. It refuses a `config.toml` that other users can read.
 
 |Tool|Arguments|Rescue|Agent|Learn|
 |---|---|---|---|---|

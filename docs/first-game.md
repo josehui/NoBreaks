@@ -31,7 +31,7 @@ screen. The taps themselves take about 0.07 s each.
 
 |Start|Pack|Levels|Result|Cause|
 |---|---|---|---|---|
-|01:31:33|0.1.0|2 of 2|done|First try, from a reset game|
+|01:31:33|0.1.0|2 of 2|done|First run of the finished runner, from a reset game. The pack had been tuned on real boards before|
 |01:32:57|0.1.0|5 of 5|done|The recorded run, from a reset game|
 |02:23:17|0.1.0|0 of 2|stopped|The phone's home screen was in front, so the runner stopped without tapping. Most likely the script for the next run had pressed Home|
 |02:23:31|0.1.0|0 of 2|stopped|The pack did not know the start screen of a game played before: its button says "Continue", not "Start Game". The runner tapped nothing and was stopped by hand. Pack 0.1.1 knows the screen|

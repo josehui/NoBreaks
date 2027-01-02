@@ -1,6 +1,6 @@
 """A fake Appium server with a tiny game behind it. Stdlib only. It is the judge: the game keeps its own score.
 
-    python3 fake_appium.py --port 4723 [--game go|tiles] [--other-app-at N] [--lock-at N]
+    python3 fake_appium.py --port 4723 [--game go|tiles] [--other-app-at N] [--lock-at N] [--popup-at N]
 
 go     every level has one GO button
 tiles  every level shows a target colour and four tiles; only the tile with the same colour finishes the level
@@ -8,9 +8,11 @@ tiles  every level shows a target colour and four tiles; only the tile with the 
 
 --lock-at N        when level N starts, the phone locks. As on a real phone, Appium still says the game is in front;
                    only `mobile: isLocked` tells. The lock screen shows a button where the game had one
+--popup-at N       when level N starts, an offer covers the game. Only its X closes it: back and a restart do not
 
-GET /judge returns what really happened: levels won, wrong tiles, taps, and taps sent while another app or the lock
-screen was in front.
+GET /judge returns what really happened: levels won, wrong tiles, taps, taps beside the X of the offer, offers closed, and
+taps sent while another app or the lock screen was in front.
+POST /human {"tap": [x, y]} or {"front": "some.app"} is a person at the phone. Their taps are not counted as taps of NoBreaks.
 The screen is drawn on a 360x800 grid: times 3 on the phone (1080x2400), times 2 in a pack (720x1600).
 """
 
@@ -38,6 +40,7 @@ FONT = {  # 5x7 bitmaps
 COLOURS = [(220, 60, 60), (60, 170, 80), (60, 100, 220), (230, 180, 40)]
 BUTTON = (110, 660, 140, 60)  # x, y, w, h on the grid
 TARGET = (150, 200, 60, 60)
+CLOSE = (270, 250, 50, 50)  # the X of the offer
 TILES = [(40 + 75 * i, 360, 60, 60) for i in range(4)]
 
 
@@ -78,9 +81,10 @@ class Canvas:
 
 
 class Game:
-    def __init__(self, kind: str, other_app_at: int, lock_at: int = 0, seed: int = 1):
+    def __init__(self, kind: str, other_app_at: int, lock_at: int = 0, popup_at: int = 0, seed: int = 1):
         self.kind, self.other_app_at, self.lock_at, self.rng = kind, other_app_at, lock_at, random.Random(seed)
         self.screen, self.front, self.locked = "home", GAME, False
+        self.popup_at, self.popup, self.closed, self.missed, self.restarts = popup_at, False, 0, 0, 0
         self.won = self.wrong = self.taps = self.foreign_taps = self.shots = 0
         self.unknown: list[str] = []
         self.deal()
@@ -96,6 +100,11 @@ class Game:
         elif self.front != GAME:
             c = Canvas(scale, (250, 250, 250))
             c.button("BUY")
+        elif self.popup:
+            c = Canvas(scale, (90, 30, 90))
+            c.rect(30, 240, 300, 300, (250, 240, 220))
+            c.rect(*CLOSE, (200, 40, 40))
+            c.text(CLOSE[0] + 15, CLOSE[1] + 11, "X", (255, 255, 255), 4)
         elif self.screen == "home":
             c.button("PLAY")
         elif self.screen == "board":
@@ -110,12 +119,15 @@ class Game:
             c.button("NEXT")
         return c
 
-    def tap(self, px: float, py: float):
+    def tap(self, px: float, py: float, human: bool = False):
         x, y = px / 3, py / 3
         hit = lambda b: b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]  # noqa: E731
-        self.taps += 1
+        self.taps += not human
         if self.locked or self.front != GAME:
-            self.foreign_taps += 1
+            self.foreign_taps += not human
+        elif self.popup:
+            self.popup = not hit(CLOSE)
+            self.closed, self.missed = self.closed + (not self.popup), self.missed + self.popup
         elif self.screen == "board" and self.kind == "tiles":
             for box, colour in zip(TILES, self.tiles):
                 if hit(box):
@@ -132,9 +144,10 @@ class Game:
                 if self.won + 1 == self.other_app_at:
                     self.front = STORE
                 self.locked = self.won + 1 == self.lock_at
+                self.popup = self.won + 1 == self.popup_at
 
     def judge(self) -> dict:
-        keys = ("won", "wrong", "taps", "foreign_taps", "shots", "front", "locked", "screen", "unknown")
+        keys = ("won", "wrong", "taps", "foreign_taps", "shots", "front", "locked", "screen", "unknown", "closed", "missed", "restarts")
         return {k: getattr(self, k) for k in keys}
 
 
@@ -181,7 +194,13 @@ def handler(game: Game):
 
         def do_POST(self):
             path, b = self.path.split("/session/s")[-1], self.body()
-            if path == "/session":
+            if path == "/human":
+                if "front" in b:
+                    game.front = b["front"]
+                else:
+                    game.tap(*b["tap"], human=True)
+                self.reply(None)
+            elif path == "/session":
                 self.reply({"sessionId": "s", "capabilities": {"platformName": "Android"}})
             elif path == "/actions":
                 at = None
@@ -203,7 +222,10 @@ def handler(game: Game):
                     self.reply(game.locked)
                 elif name == "mobile: queryAppState":
                     self.reply(4 if args.get("appId") == game.front else 3)
-                elif name in ("mobile: activateApp", "mobile: terminateApp", "mobile: pressKey", "mobile: startActivity"):
+                elif name == "mobile: terminateApp":
+                    game.restarts += 1
+                    self.reply(True)
+                elif name in ("mobile: activateApp", "mobile: pressKey", "mobile: startActivity"):
                     self.reply(True)
                 else:
                     self.unknown(name)
@@ -217,8 +239,11 @@ def handler(game: Game):
     return H
 
 
-def serve(port: int, kind: str = "go", other_app_at: int = 0, lock_at: int = 0) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), handler(Game(kind, other_app_at, lock_at)))
+def serve(port: int, kind: str = "go", other_app_at: int = 0, lock_at: int = 0, popup_at: int = 0) -> ThreadingHTTPServer:
+    game = Game(kind, other_app_at, lock_at, popup_at)
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(game))
+    server.game = game
+    return server
 
 
 if __name__ == "__main__":
@@ -227,8 +252,9 @@ if __name__ == "__main__":
     p.add_argument("--game", choices=["go", "tiles"], default="go")
     p.add_argument("--other-app-at", type=int, default=0)
     p.add_argument("--lock-at", type=int, default=0)
+    p.add_argument("--popup-at", type=int, default=0)
     a = p.parse_args()
-    s = serve(a.port, a.game, a.other_app_at, a.lock_at)
+    s = serve(a.port, a.game, a.other_app_at, a.lock_at, a.popup_at)
     print(f"fake appium on http://127.0.0.1:{s.server_port}", flush=True)
     try:
         s.serve_forever()

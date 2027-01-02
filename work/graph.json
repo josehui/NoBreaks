@@ -201,9 +201,9 @@
       "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC. | blocked: parked: the measurement ends 2027-01-02 21:12 UTC; the agent with the phone connection writes it up"
     },
     {
-      "status": "claimed",
+      "status": "in_review",
       "claimed_by": "b-M2-01-5549",
-      "pr": null,
+      "pr": 17,
       "id": "M2-01",
       "milestone": "M2",
       "title": "The user's own AI endpoint can be set up and checked",

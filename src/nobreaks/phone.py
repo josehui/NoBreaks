@@ -24,6 +24,7 @@ class Phone:
             raise PhoneError(f"{url} is not an address of an Appium server, such as http://127.0.0.1:4723")
         self._url = url.rstrip("/")
         self._session = ""
+        self.udid: str | None = None  # the name adb has for this phone, if Appium tells
         self._http = build_opener(ProxyHandler({}))  # a proxy must never see the screenshots
 
     def __enter__(self):
@@ -39,6 +40,9 @@ class Phone:
         if not isinstance(session, str) or not session:
             raise PhoneError("Appium gave no session")
         self._session = f"/session/{session}"
+        about = answer.get("capabilities")
+        udid = about.get("deviceUDID") if isinstance(about, dict) else None
+        self.udid = udid if isinstance(udid, str) and udid else None
         return self
 
     def __exit__(self, *_):

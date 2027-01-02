@@ -8,6 +8,9 @@ NoBreaks learns to do a repeated task in a mobile app or game, turns it into a s
 phone. AI is used to learn, to get unstuck and to repair, not to choose every tap. Each automation is a file that can be exported,
 shared and imported by someone else.
 
+It is a general tool for repeated work in mobile apps; games come first because they are the harder case. It is made to be used by AI agents
+as well as people: give your agent one link, and it sets NoBreaks up, teaches it the task and keeps it running.
+
 ## Problem
 
 - AI agents that look at the screen before every tap are slow and use many tokens, even when the task never changes.
@@ -22,8 +25,9 @@ shared and imported by someone else.
 |**Creator**|Describe a goal, get a working automation without writing code|
 |**User of a shared automation**|Import it, see what it may do, run it on their own phone|
 |**Us, at first**|Prove the idea on several different games|
+|**An AI agent working for any of them**|Set up, learn, run and repair through clear commands and tools, and know when to ask the person|
 
-Users bring their own phone, computer and AI endpoint.
+Users bring their own phone or emulator, their own computer, and their own AI: an agent such as Claude Code or Codex, or an endpoint.
 
 ## Goals
 
@@ -31,11 +35,14 @@ Users bring their own phone, computer and AI endpoint.
 2. **Run cheaply:** once learned, normal runs make no AI calls.
 3. **Share:** export, import and reuse an automation safely.
 4. **Work remotely:** start, watch and stop a run from anywhere.
+5. **Start easily:** a person with an AI agent needs one link, and does by hand only what nobody else can do.
 
 ## Not goals
 
 - Fast real-time or competitive play, and 3D navigation.
-- Modifying apps, reading their memory, or hiding automation from them.
+- Modifying apps or reading their memory.
+- Hiding automation, or getting around an app's checks for bots or emulators. If an app refuses, NoBreaks says so and stops. How people use the
+  tool is their own responsibility, but we neither build nor document this.
 - Buying things, solving captchas, or logging in for the user.
 - A public marketplace in the first product. Sharing starts with files.
 - iPhone support in the first product.
@@ -43,6 +50,22 @@ Users bring their own phone, computer and AI endpoint.
 ## Requirements
 
 Priority: **P0** first usable version, **P1** needed before others use it, **P2** later.
+
+### Get started
+
+|ID|P|Requirement|Accepted when|
+|---|---|---|---|
+|G1|P0|Start with one link given to an AI agent|On a fresh computer, a person who has never seen NoBreaks gets a game learned and running with an agent that was given only the link|
+|G2|P0|One setup command that checks everything, repairs what it can, and names the one next step|Each missing part is found, and the text is enough for a person or an agent to go on|
+|G3|P0|The user's own agent can do the learning|A game is learned through the agent with no AI key set in NoBreaks|
+|G4|P1|An emulator instead of a phone|A game is played without a phone. Packs, guard and commands are the same|
+|G5|P1|Say early when a game will not work|Before learning, the user is told that a game does not open or refuses the emulator|
+
+What stays with the person: turning on wireless debugging and typing the pairing code, signing in to Google Play, agreeing to the goal, and
+approving repairs.
+
+An emulator is for trying things out, safely and without a phone. Many games and most reward apps are likely to refuse it, so a real phone
+stays the main way.
 
 ### Learn
 
@@ -98,7 +121,7 @@ An exported automation is one file, the **pack**.
 |C7|P1|The same page from elsewhere and on a phone screen, with incidents, approvals, import and export|All of these work remotely over a private network|
 |C4|P0|Any OpenAI-compatible endpoint that accepts images, including 9router|Address, key and model are the only settings|
 |C5|P0|Show AI use per run and per pack; no spending cap|Totals match the log of calls|
-|C6|P2|MCP access, so that other AI agents can start runs|The same functions as the command line|
+|C6|P0|MCP access, so that other AI agents can set up, learn and run|The same functions, guard and limits as the command line|
 
 ### Safety and privacy
 
@@ -118,6 +141,7 @@ An exported automation is one file, the **pack**.
 |Rescues per hour|Falls over the first 20 runs|
 |Repairs that need a manual edit|Below 20%|
 |Time from importing to the first successful run|Below 15 minutes|
+|Time from the link to the first successful run, on a fresh computer|Measured in M3, target set after that|
 
 Targets are proposals. First real game, with a pack written by hand: [first-game.md](first-game.md).
 
@@ -126,9 +150,9 @@ Targets are proposals. First real game, with a pack written by hand: [first-game
 |Release|For|Contains|
 |---|---|---|
 |**0. Phone check**|Us|Capture, taps and connection reliability on the real phone|
-|**1. Personal tool**|Us|All P0 requirements, with a first web page, proven on three types of game|
+|**1. Personal tool**|Us|All P0 requirements, with setup through an agent and a first web page, proven on three types of game|
 |**2. Sharing**|Us and a few testers|Export, import, adapting to another phone, web page from anywhere|
-|**3. Product**|Customers|Installer, setup guide, support, chosen licence and price|
+|**3. Product**|Everyone|Open-source tool, support, and optional paid services around it|
 
 ## Product risks
 
@@ -138,12 +162,14 @@ Targets are proposals. First real game, with a pack written by hand: [first-game
 |Many games cannot be learned|State which types work. Stop at release 1 if three types cannot be learned|
 |App makers forbid automation|We sell a general tool and publish no packs for apps that forbid it. Get legal advice before selling|
 |Shared packs contain game artwork|Keep images small and few; get legal advice before opening a catalogue|
+|An agent with access to the computer can control the phone directly, around our guard|The skill forbids it, which does not prevent it. Advise a spare phone or an emulator, with no payment method|
+|Terms of the Android tools limit their use|Use `adb` built from the open source. Never bundle Google's emulator or its downloads. Get legal advice before offering the emulator to customers|
 |Free alternatives exist|Our difference is learning, repair and sharing, not tapping|
 
 ## Decisions needed
 
 |#|Question|Recommendation|
 |---|---|---|
-|1|What will customers pay for, if they bring their own AI and the code is public?|Decide before release 3. Options: paid licence, hosted remote access, or a paid catalogue|
-|2|Which licence for this repo?|None for now, so all rights stay reserved. Decide before accepting outside contributions|
-|3|Are normal apps as important as games?|Games first, because they are harder. The design leaves room for apps|
+|1|What will customers pay for, if the tool is free?|Services around it, such as remote access and alerts. The tool stays complete without them|
+|2|Which licence for this repo?|Apache-2.0. Until the licence file is added, all rights stay reserved. First: every contributor agrees, and terms for outside contributions are set|
+|3|Are normal apps as important as games?|Games first, because they are harder. Normal apps decide whether the tool is general, so try one in M5|

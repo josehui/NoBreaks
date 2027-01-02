@@ -19,6 +19,7 @@ LOOK_EVERY = 0.25  # seconds between two looks at the screen
 SAME_SCREEN = 2  # seconds before acting on the same screen again: it may only be slow to change
 OPENING = 30  # seconds an app may take to come to the front
 NO_APP = 5  # seconds without any app in front; also how long a press of back may take to close the app
+TOP_EDGE = 6  # a swipe may not start in this part (1/6) of the short side: it can open the notifications, which Appium does not report
 SHARE = {"top": 0, "center": 0.5, "bottom": 1}  # anchor -> how much of the extra screen length lies before it
 
 
@@ -147,6 +148,7 @@ class Frame:
         if image is None:
             raise PhoneError("Appium sent a broken screenshot")
         self._height, self._width = image.shape[:2]
+        self.short_side = min(self._width, self._height)
         width, height = pack.info.screen.size
         portrait = pack.info.screen.orientation == "portrait"
         self._turned = self._width > self._height if portrait else self._width < self._height
@@ -205,7 +207,8 @@ class Runner:
         self._may_count = False
         self._discard = False  # after back or restart, an old count screen may open again: the next one does not count
         self._since, self._tries = 0.0, 0  # when the count last grew or a recovery was tried, and how many were
-        self._back_until = 0.0  # until then, another app in front means that our press of back closed the app
+        self._back_until = 0.0  # until then, the home screen in front means that our press of back closed the app
+        self._short_side = float("inf")  # of this phone, in its own pixels; until it is known, no swipe is allowed
 
     def play(self) -> tuple[str, str]:
         if self._goal <= self.count:
@@ -217,7 +220,7 @@ class Runner:
         shown = ""  # not a name, so that the first look is logged
         while True:
             data = self._phone.screenshot()
-            front = self._phone.front()  # asked after the screenshot, so that a window on top of it is noticed
+            front = self._front()  # asked after the screenshot, so that a window on top of it is noticed
             now = time.monotonic()
             if front is None:
                 no_app_since = no_app_since or now
@@ -226,13 +229,12 @@ class Runner:
                 time.sleep(LOOK_EVERY)
                 continue
             no_app_since = None
-            if front not in self._apps:
-                if now >= self._back_until:
-                    raise Stop(f"{front} is in front, which is not an app of this pack")
+            if front not in self._apps:  # our press of back closed the app
                 self._restart(data)
                 continue
 
             frame = Frame(data, self._pack)
+            self._short_side = frame.short_side
             name, score, place, count_screen = self._look(frame)
             counted = self._may_count and count_screen and self._count()
             if counted:
@@ -252,9 +254,11 @@ class Runner:
                 self._restart(data)
             elif waited:
                 self._log.step(data, screen=name, score=round(score, 3), action={"recover": "back"}, count=self.count)
-                self._send(self._phone.back)
-                self._recovered(tries=1)
-                self._back_until = time.monotonic() + NO_APP
+                if self._send("back"):
+                    self._recovered(tries=1)
+                    self._back_until = time.monotonic() + NO_APP
+                else:
+                    self._since, self._tries = time.monotonic(), 1  # nothing changed on the phone, but the try is used up
             elif name and (name != self._acted_on or now - self._acted_at >= SAME_SCREEN):
                 self._act(name, frame, place, data, score, count_screen)
             time.sleep(LOOK_EVERY)
@@ -290,34 +294,55 @@ class Runner:
             moves = [("tap", [place if do.tap == "match" else frame.move(anchor, *do.tap)])]
         elif do.swipe:
             moves = [("swipe", [frame.move(anchor, *do.swipe[:2]), frame.move(anchor, *do.swipe[2:])])]
+        elif do.back:
+            moves = [("back", [])]
         elif do.logic:
             (left, top), picture = frame.cut(do.logic)
             for kind, at in sandbox.ask(self._pack, picture.shape[1], picture.shape[0], picture.tobytes()):
                 moves.append((kind, [(left + x, top + y) for x, y in zip(at[::2], at[1::2])]))
-            # Nothing to do yet, or another app came while the code was thinking: as if we had not looked.
-            if not moves or self._phone.front() not in self._apps:
-                return
+            if not moves:
+                return  # nothing to do yet: as if we had not looked
         pixels = [[number for point in points for number in frame.pixel(*point)] for _, points in moves]
-        shown = [{kind: points[0] if kind == "tap" else points} for kind, points in moves]
-        action = {"logic": shown} if do.logic else shown[0] if shown else {"back": True} if do.back else {"wait": do.wait}
+        shown = [{kind: points[0] if kind == "tap" else points or True} for kind, points in moves]
+        action = {"logic": shown} if do.logic else shown[0] if shown else {"wait": do.wait}
         self._log.step(data, screen=name, score=round(score, 3), action=action, count=self.count)
+        if do.wait:
+            time.sleep(do.wait / 1000)
+        for n, ((kind, _), at) in enumerate(zip(moves, pixels)):
+            if not self._send(kind, *at):
+                if n == 0:
+                    return  # nothing was sent, so this cannot win a level, and an earlier touch still can
+                break
         if name in self._pack.flow.screens:
             self._expected = self._pack.flow.screens[name].next
             self._may_count = self._task.count in self._expected and not count_screen
-        self._back_until = 0.0
-        if do.wait:
-            time.sleep(do.wait / 1000)
-        elif do.back:
-            self._send(self._phone.back)
-        for n, ((kind, _), at) in enumerate(zip(moves, pixels)):
-            if n and self._phone.front() not in self._apps:
-                break  # the next look decides what to do about it
-            self._send(self._phone.tap if kind == "tap" else self._phone.swipe, *at)
         self._acted_on, self._acted_at = name, time.monotonic()
 
-    def _send(self, touch, *pixels: int) -> None:
-        """The only place where touches and the back key leave the runner."""
-        touch(*pixels)
+    def _send(self, kind: str, *at: int) -> bool:
+        """Tap, swipe or back. The only place where they leave the runner, so nothing gets around this guard. False: not sent, look again."""
+        try:
+            if kind == "swipe" and at[1] * TOP_EDGE < self._short_side:
+                raise Stop("a swipe may not start at the top edge of the screen, where it can open the notifications")
+            if self._front() not in self._apps:
+                return False
+        except (Stop, PhoneError) as e:
+            raise Stop(f"{e}; this touch was not sent") from None
+        getattr(self._phone, kind)(*at)
+        self._back_until = 0.0
+        return True
+
+    def _front(self, opening: bool = False) -> str | None:
+        """An app of the pack, None, or the home screen if our press of back closed the app. Anything else ends the run."""
+        if self._phone.locked():
+            raise Stop("the phone is locked or its screen is off")
+        front = self._phone.front()
+        if front is None or front in self._apps or opening:
+            return front
+        *_, last = parts = front.lower().split(".")
+        home = last == "home" or any("launcher" in part for part in parts)
+        if not home or time.monotonic() >= self._back_until:
+            raise Stop(f"{front} is in front, which is not an app of this pack")
+        return front
 
     def _restart(self, data: bytes) -> None:
         self._log.step(data, screen=None, score=None, action={"recover": "restart"}, count=self.count)
@@ -333,7 +358,7 @@ class Runner:
 
     def _wait_for_app(self) -> None:
         until = time.monotonic() + OPENING
-        while (front := self._phone.front()) not in self._apps:
+        while (front := self._front(opening=True)) not in self._apps:
             if time.monotonic() >= until:
                 raise Stop(f"{self._apps[0]} did not open; in front is {front or 'no app'}")
             time.sleep(LOOK_EVERY)

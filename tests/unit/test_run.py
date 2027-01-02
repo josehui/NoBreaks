@@ -59,7 +59,7 @@ class Game:
     def __init__(self, left=False, breaks=0, behind=False, slow=0, late=0, back=None):
         self.left, self.works, self.breaks, self.behind, self.slow, self.late, self.on_back = left, breaks != -1, breaks, behind, slow, late, back
         self.screen, self.front_app, self.won, self.sent, self.next = "home", APP, 0, [], None
-        self.clock, self.pictures, self.broken = Clock(), {}, lambda: None
+        self.clock, self.pictures, self.broken, self.is_locked = Clock(), {}, lambda: None, False
 
     def __call__(self, url):
         return self
@@ -85,6 +85,9 @@ class Game:
 
     def front(self):
         return self.front_app
+
+    def locked(self):
+        return self.is_locked
 
     def open(self, app):
         self.sent.append((self.time(), "open"))
@@ -286,6 +289,204 @@ def test_an_app_that_does_not_open(play):
     assert r.result == "stopped" and "did not open" in r.reason and game.time() == pytest.approx(30, abs=0.5)
 
 
+# --- The guard before every touch. The change comes after the look, where only the guard can see it ---------------
+
+STORE, HOME = "com.android.vending", "com.android.launcher3"
+CHANGES = {"locked": dict(is_locked=True), "store": dict(front_app=STORE), "no app": dict(front_app=None)}
+REASONS = {"locked": "the phone is locked", "store": STORE, "no app": "which app is in front"}
+
+
+def after_the_look(game, when, **change):
+    """Change the phone right after a look has asked for the app in front. Returns what was sent before, once it happened."""
+    front, before = game.front, []
+
+    def asked():
+        app = front()
+        if not before and when():
+            before.append(list(game.sent))
+            vars(game).update(change)
+        return app
+
+    game.front = asked
+    return before
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("do", [{"tap": "match"}, {"swipe": [60, 100, 60, 50]}, {"back": True}, "recovery", "second move"])
+def test_no_touch_when_the_phone_changes_after_the_look(play, pack, monkeypatch, do, change):
+    game = Game()
+    if do == "second move":
+        with_logic(pack)
+        monkeypatch.setattr(runner.sandbox, "ask", lambda *_: [("tap", [1, 1]), ("tap", [15, 15])])
+        tap, before = game.tap, []
+
+        def touched(x, y):
+            tap(x, y)
+            if len(game.taps()) == 2:
+                before.append(list(game.sent))
+                vars(game).update(CHANGES[change])
+
+        game.tap = touched
+    elif do == "recovery":
+        game.visible = lambda: set()
+        before = after_the_look(game, lambda: game.time() >= 8, **CHANGES[change])
+    else:
+        edit(pack / "pack.json", lambda d: d.update(actions=["tap", "swipe", "back"]))
+        edit(pack / "flow.json", lambda d: d["screens"]["board"].update(do=do))
+        before = after_the_look(game, lambda: game.screen == "board", **CHANGES[change])
+    r = play(game)
+    assert (r.result, r.count, game.won) == ("stopped", 0, 0) and REASONS[change] in r.reason, r
+    assert ("this touch was not sent" in r.reason) == (change != "no app")
+    assert len(before) == 1 and [s[1] for s in game.sent[len(before[0]) :]] == ["end"]
+
+
+@pytest.mark.parametrize("shown", ["won", None])
+def test_a_phone_that_locks_stops_the_run_at_once_and_counts_nothing(play, shown):
+    game = Game()
+    tap = game.tap
+    visible = game.visible
+    game.visible = lambda: ({shown} - {None}) if game.is_locked else visible()
+    game.tap = lambda x, y: (tap(x, y), setattr(game, "is_locked", len(game.taps()) == 2))
+    r = play(game)
+    assert (r.result, r.count) == ("stopped", 0) and "locked" in r.reason
+    assert len(game.taps()) == 2 and game.time() - game.taps()[-1][0] < 1
+
+
+def test_a_phone_locked_from_the_start(play):
+    game = Game()
+    game.is_locked = True
+    r = play(game)
+    assert r.result == "stopped" and "locked" in r.reason and [s[1] for s in game.sent] == ["open", "end"]
+
+
+@pytest.mark.parametrize("seen_by", ["look", "guard"])
+@pytest.mark.parametrize("later", [0, 4.5])
+@pytest.mark.parametrize("app, restarts", [(STORE, False), ("org.example.other", False), ("com.miui.home", True), (HOME, True)])
+def test_only_the_home_screen_after_our_back_restarts_the_app(play, app, restarts, later, seen_by):
+    game = Game()
+    backs = lambda: [at for at, what, *_ in game.sent if what == "back"]  # noqa: E731
+    due = lambda: bool(backs()) and game.time() >= backs()[0] + later  # noqa: E731
+    if seen_by == "look":
+        game.visible = lambda: set()
+        front, opened = game.front, lambda: len([s for s in game.sent if s[1] == "open"])
+        game.front = lambda: app if due() and opened() == 1 else front()
+    else:
+        game.visible = lambda: {"home"} if due() else set()
+        after_the_look(game, due, front_app=app)
+    r = play(game)
+    after = [s[1] for s in game.sent[2:]]  # after open and back
+    if restarts:
+        assert after[:2] == ["close", "open"], (r, after)
+    else:
+        assert r.result == "stopped" and app in r.reason and after == ["end"], (r, after)
+
+
+@pytest.mark.parametrize("app", [STORE, HOME])
+def test_a_back_that_was_not_sent_restarts_nothing(play, app):
+    game = Game()
+    game.visible = lambda: set()
+    before = after_the_look(game, lambda: game.time() >= 8, front_app=None)
+    screenshot = game.screenshot
+    game.screenshot = lambda: (vars(game).update(front_app=app) if before else None, screenshot())[1]
+    r = play(game)
+    assert r.result == "stopped" and app in r.reason and [s[1] for s in game.sent] == ["open", "end"]
+
+
+def test_a_back_that_was_not_sent_uses_up_the_try(play):
+    game = Game()
+    game.visible = lambda: set()
+    before = after_the_look(game, lambda: game.time() >= 8, front_app=None)
+    screenshot = game.screenshot
+    game.screenshot = lambda: (vars(game).update(front_app=APP) if before else None, screenshot())[1]
+    assert play(game).result == "stuck"
+    assert [s[1] for s in game.sent] == ["open", "close", "open", "end"]
+
+
+def test_a_dropped_touch_keeps_the_win_of_the_touch_before(play):
+    """The level is won, the won screen shows 2.1 s later, and the repeated tap in between is dropped."""
+    game, dropped = Game(), []
+    tap, front, won_at = game.tap, game.front, []
+
+    def late(x, y):
+        won = game.won
+        tap(x, y)
+        if game.won > won:
+            won_at.append(game.time())
+            game.screen, game.next = "board", (game.time() + 2.1, "won")
+
+    def asked():
+        if len(won_at) > len(dropped) and game.time() >= won_at[-1] + 2:
+            if game.looked:
+                dropped.append(game.time())
+                return None
+            game.looked = True
+        return front()
+
+    screenshot = game.screenshot
+    game.screenshot = lambda: (setattr(game, "looked", False), screenshot())[1]
+    game.tap, game.front = late, asked
+    r = play(game, 3)
+    assert (r.result, r.count, game.won) == ("done", 3, 3)
+    assert len(dropped) == 3 and len(game.taps()) == 1 + 3 + 2
+
+
+def test_a_dropped_touch_cannot_win(play):
+    """An old won dialog opens while the only touch on the board is being dropped."""
+    game = Game(left=True, late=1, breaks=-1)
+    before = after_the_look(game, lambda: game.screen == "board", front_app=None)
+    screenshot = game.screenshot
+    game.screenshot = lambda: (vars(game).update(front_app=APP) if before and game.screen == "won" else None, screenshot())[1]
+    visible = game.visible
+    r = play(game)
+    assert before and visible() and (r.result, r.count, game.won) == ("stuck", 0, 0)
+
+
+def test_a_board_that_plays_by_itself(play, pack):
+    edit(pack / "flow.json", lambda d: d["screens"]["board"].update(do={"wait": 1000}))
+    game = Game()
+    visible, since = game.visible, []
+
+    def plays():
+        if visible() == {"board"}:
+            since.append(game.time())
+            if game.time() - since[0] >= 1:
+                game.won, game.left, game.screen = game.won + 1, True, "won"
+                since.clear()
+        return visible()
+
+    game.visible = plays
+    r = play(game, 4)
+    assert (r.result, r.count, game.won) == ("done", 4, 4)
+
+
+@pytest.mark.parametrize("y, sent", [(0, False), (16, False), (17, True)])
+@pytest.mark.parametrize("landscape", [False, True])
+@pytest.mark.parametrize("by_code", [False, True])
+def test_no_swipe_from_the_top_edge(play, pack, monkeypatch, y, sent, landscape, by_code):
+    """It could open the notifications. The phone has twice the pixels: its short side is 200, so the edge ends at 33."""
+    with_logic(pack, region=[50, 0, 50, 50])
+    monkeypatch.setattr(runner.sandbox, "ask", lambda *_: [("swipe", [10, y, 10, 40])])
+
+    def change(d):
+        d["tasks"]["play"]["start"] = "board"
+        d["screens"]["won"]["when"]["region"] = [0, 0, 20, 20]
+        if not by_code:
+            d["screens"]["board"]["do"] = {"swipe": [60, y, 60, 40]}
+
+    edit(pack / "flow.json", change)
+    if landscape:
+        edit(pack / "pack.json", lambda d: d["screen"].update(orientation="landscape"))
+    image = drawn({"board"}, *((200, 100) if landscape else (100, 200)))
+    game = Game()
+    game.screenshot = lambda: encoded(cv2.resize(image, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST))
+    r = play(game)
+    swipes = [s[2:] for s in game.sent if s[1] == "swipe"]
+    if sent:
+        assert r.result == "stuck" and swipes[0] == (121, 2 * y + 1, 121, 81)
+    else:
+        assert r.result == "stopped" and "top edge" in r.reason and "not sent" in r.reason and not swipes
+
+
 # --- Positions ------------------------------------------------------------------------------------------------
 
 
@@ -361,7 +562,7 @@ def with_logic(pack, rules="return [{ tap: [15, 15] }];", read="return p;", **mo
 def test_pack_code_on_a_taller_phone_with_more_pixels(play, pack, tmp_path, anchor, down):
     b, g, r = (int(v) for v in LOOKS["board"][0, 0])
     see = "const i = 10 * p.width + 10; return [p.width, p.height, p.data.length, ...p.data.slice(i * 4, i * 4 + 4)];"
-    rules = f"if (String(s) !== '50,40,8000,{r},{g},{b},255') throw s; return [{{ tap: [15.9, 15] }}, {{ swipe: [0, 1, 49, 39] }}];"
+    rules = f"if (String(s) !== '50,40,8000,{r},{g},{b},255') throw s; return [{{ tap: [15.9, 15] }}, {{ swipe: [0, 8, 49, 39] }}];"
     with_logic(pack, rules, see, anchor=anchor)
 
     def start_on_the_board(d):
@@ -377,9 +578,9 @@ def test_pack_code_on_a_taller_phone_with_more_pixels(play, pack, tmp_path, anch
     assert result.result == "stuck", result
     on_phone = lambda *at: tuple(2 * n + 1 for n in at)  # noqa: E731
     assert game.sent[1][1:] == ("tap", *on_phone(65, 25 + down))
-    assert game.sent[2][1:] == ("swipe", *on_phone(50, 11 + down, 99, 49 + down))
+    assert game.sent[2][1:] == ("swipe", *on_phone(50, 18 + down, 99, 49 + down))
     acted = [s["action"] for s in log(tmp_path)[2] if s["action"]]
-    assert acted[0] == {"logic": [{"tap": [65, 25 + down]}, {"swipe": [[50, 11 + down], [99, 49 + down]]}]}
+    assert acted[0] == {"logic": [{"tap": [65, 25 + down]}, {"swipe": [[50, 18 + down], [99, 49 + down]]}]}
 
 
 def test_a_region_that_is_not_wholly_on_the_screen(play, pack):
@@ -597,17 +798,25 @@ def test_transparent_pictures_are_refused(play, pack, picture, fine):
         (200, {"screenshot": b'{"value": "AAAA"}'}, "broken screenshot"),
         (200, {"activateApp": b"!"}, "not from Appium"),
         (200, {"getCurrentPackage": b'{"value": 5}'}, "which app is in front"),
+        (200, {"isLocked": b'{"value": true}'}, "phone is locked"),
+        (200, {"isLocked": b'{"value": null}'}, "whether the phone is locked"),
+        (200, {"isLocked": b'{"value": "false"}'}, "whether the phone is locked"),
+        (404, {"isLocked": b'{"value": {"message": "unknown command\\nstack"}}'}, "unknown command"),
     ],
 )
 def test_broken_answers(play, status, answers, why):
     good = {"screenshot": json.dumps({"value": base64.b64encode(encoded(drawn({"home"}))).decode()}).encode()}
-    good |= {"getCurrentPackage": json.dumps({"value": APP}).encode(), "capabilities": b'{"value": {"sessionId": "s"}}', "": b'{"value": null}'}
+    good |= {"getCurrentPackage": json.dumps({"value": APP}).encode(), "isLocked": b'{"value": false}'}
+    good |= {"capabilities": b'{"value": {"sessionId": "s"}}', "": b'{"value": null}'}
+    requests = []
 
     class Handler(BaseHTTPRequestHandler):
         def answer(self):
             asked = self.path + self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
-            body = next(body for name, body in [*((n, b) for n, b in answers.items()), *good.items()] if name in asked)
-            self.send_response(status)
+            requests.append(asked)
+            wrong = next((body for name, body in answers.items() if name in asked), None)
+            body = wrong or next(body for name, body in good.items() if name in asked)
+            self.send_response(status if wrong else 200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -620,6 +829,7 @@ def test_broken_answers(play, status, answers, why):
         r = play(None, 3, "--appium", f"http://127.0.0.1:{server.server_port}")
         server.shutdown()
     assert r.result == "stopped" and why in r.reason and "stack" not in r.reason
+    assert '"appium:skipUnlock": true' in requests[0] and not any("/actions" in asked for asked in requests)
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:9", "file:///etc/passwd", "http://[", "http://127.0.0.1:x"])

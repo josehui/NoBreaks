@@ -4,13 +4,16 @@ import json
 import re
 import signal
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
 
 from nobreaks import sandbox
+from nobreaks.ai import AIError
 from nobreaks.home import home
 from nobreaks.pack import Do, Logic, Pack, Popup, Task, When
 from nobreaks.phone import Phone, PhoneError
@@ -27,20 +30,29 @@ class Stop(Exception):
     """The run cannot start or go on. The text says why."""
 
 
+class TopEdge(Stop):
+    """This swipe is never sent, but another touch may be."""
+
+
 def run(pack: Pack, task: str | None, settings: dict[str, str], url: str) -> dict:
     """Play one task to its end. Never raises for anything the phone, the pack or the user does."""
-    runner = log = None
-    try:
-        name, chosen = _task(pack, task)
-        values = _settings(pack, settings)
-        goal = chosen.done.count_reaches
-        goal = values[goal[1:]] if isinstance(goal, str) else goal
-        pictures = _pictures(pack)
-        log = Log({"pack": pack.info.id, "version": pack.info.version, "task": name, "settings": values})
+    counter = log = None
+
+    def play() -> tuple[str, str]:
+        nonlocal counter, log
+        counter, about = prepare(pack, task, settings)
+        log = Log(about)
         with Phone(url) as phone:
-            runner = Runner(pack, chosen, goal, pictures, phone, log)
-            result, reason = runner.play()
-    except (Stop, PhoneError, sandbox.SandboxError) as e:
+            return Runner(pack, counter, phone, log).play()
+
+    return to_the_end(play, lambda: log, lambda: {"count": counter.count if counter else 0, "ai_calls": 0})
+
+
+def to_the_end(play: Callable[[], tuple[str, str]], log: "Callable[[], Log | None]", totals: Callable[[], dict]) -> dict:
+    """Whatever ends `play`, it becomes a result, and is written to the log if there is one by then."""
+    try:
+        result, reason = play()
+    except (Stop, PhoneError, AIError, sandbox.SandboxError) as e:
         result, reason = "stopped", str(e)
     except OSError as e:
         result, reason = "stopped", f"cannot write the log of this run: {e.strerror or e}"
@@ -48,16 +60,26 @@ def run(pack: Pack, task: str | None, settings: dict[str, str], url: str) -> dic
         result, reason = "stopped", "stopped by the user"
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, signal.SIG_IGN)  # the run is over; only the result is left to write
-    summary = {"result": result, "reason": reason, "count": runner.count if runner else 0, "ai_calls": 0}
+    summary = {"result": result, "reason": reason, **totals()}
     try:
-        if log:
-            log.finish(summary)
+        if written := log():
+            written.finish(summary)
     except OSError as e:
         summary.update(result="stopped", reason=f"{reason}; cannot write the log of this run: {e.strerror or e}")
     return summary
 
 
 # --- Before the phone is touched ------------------------------------------------------------------------------
+
+
+def prepare(pack: Pack, task: str | None, settings: dict[str, str]) -> "tuple[Counter, dict]":
+    """(what counts this task, what the log says about it)"""
+    name, chosen = _task(pack, task)
+    values = _settings(pack, settings)
+    goal = chosen.done.count_reaches
+    goal = values[goal[1:]] if isinstance(goal, str) else goal
+    about = {"pack": pack.info.id, "version": pack.info.version, "task": name, "settings": values}
+    return Counter(pack, chosen, goal, _pictures(pack)), about
 
 
 def _task(pack: Pack, name: str | None) -> tuple[str, Task]:
@@ -136,18 +158,21 @@ class Log:
 # --- Looking --------------------------------------------------------------------------------------------------
 
 
+def decode(data: bytes) -> np.ndarray:
+    try:
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error:
+        image = None
+    if image is None:
+        raise PhoneError("Appium sent a broken screenshot")
+    return image
+
+
 class Frame:
     """A screenshot in the size the pack was written for. Positions are the pack's, moved along the long side by their anchor."""
 
-    def __init__(self, data: bytes, pack: Pack):
-        try:
-            image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        except cv2.error:
-            image = None
-        if image is None:
-            raise PhoneError("Appium sent a broken screenshot")
+    def __init__(self, image: np.ndarray, pack: Pack):
         self._height, self._width = image.shape[:2]
-        self.short_side = min(self._width, self._height)
         width, height = pack.info.screen.size
         portrait = pack.info.screen.orientation == "portrait"
         self._turned = self._width > self._height if portrait else self._width < self._height
@@ -191,91 +216,120 @@ class Frame:
         return px, py
 
 
-# --- Playing --------------------------------------------------------------------------------------------------
+# --- Touching -------------------------------------------------------------------------------------------------
 
 
-class Runner:
-    def __init__(self, pack: Pack, task: Task, goal: int, pictures: dict[str, np.ndarray], phone: Phone, log: Log):
-        self.count = 0
-        self._pack, self._task, self._goal, self._pictures, self._phone, self._log = pack, task, goal, pictures, phone, log
-        self._parts: dict[str, Popup] = pack.flow.screens | pack.flow.popups
-        self._apps = [app.package for app in pack.info.apps]
+class Guard:
+    """The only way from a run to the phone. Taps, swipes and back leave at `send`, so nothing gets around its checks."""
+
+    def __init__(self, phone: Phone, apps: list[str]):
+        self._phone, self._apps = phone, apps  # the first app is the one to open
+        self._back_until = 0.0  # until then, the home screen in front means that our press of back closed the app
+        self._short_side = float("inf")  # of this phone, in its own pixels; until it is known, no swipe is allowed
+        self._no_app_since = None
+
+    def see(self) -> tuple[bytes, np.ndarray | None, str | None]:
+        """(the screenshot, the same decoded or None if no app of this run is in front, what is in front)"""
+        data = self._phone.screenshot()
+        front = self._front()  # asked after the screenshot, so that a window on top of it is noticed
+        if front is None:
+            now = time.monotonic()
+            self._no_app_since = self._no_app_since or now
+            if now - self._no_app_since >= NO_APP:
+                raise Stop("Android does not say which app is in front")
+            return data, None, None
+        self._no_app_since = None
+        if front not in self._apps:  # our press of back closed the app
+            return data, None, front
+        image = decode(data)
+        self._short_side = min(image.shape[:2])
+        return data, image, front
+
+    def send(self, kind: str, *at: int) -> bool:
+        """Tap, swipe or back. False: not sent, look again."""
+        if kind == "swipe" and at[1] * TOP_EDGE < self._short_side:
+            raise TopEdge("a swipe may not start at the top edge of the screen, where it can open the notifications; this touch was not sent")
+        try:
+            if self._front() not in self._apps:
+                return False
+        except (Stop, PhoneError) as e:
+            raise Stop(f"{e}; this touch was not sent") from None
+        getattr(self._phone, kind)(*at)
+        self._back_until = 0.0
+        return True
+
+    def may_have_closed(self) -> None:
+        """Call after a back that no pack asked for: the home screen may show now, and the app is then to be restarted."""
+        self._back_until = time.monotonic() + NO_APP
+
+    def open(self) -> None:
+        self._phone.open(self._apps[0])
+        until = time.monotonic() + OPENING
+        while (front := self._front(opening=True)) not in self._apps:
+            if time.monotonic() >= until:
+                raise Stop(f"{self._apps[0]} did not open; in front is {front or 'no app'}")
+            time.sleep(LOOK_EVERY)
+
+    def restart(self) -> None:
+        self._phone.close(self._apps[0])
+        self.open()
+        self._back_until = 0.0
+
+    def _front(self, opening: bool = False) -> str | None:
+        """An app of this run, None, or the home screen if our press of back closed the app. Anything else ends the run."""
+        if self._phone.locked():
+            raise Stop("the phone is locked or its screen is off")
+        front = self._phone.front()
+        if front is None or front in self._apps or opening:
+            return front
+        *_, last = parts = front.lower().split(".")
+        home = last == "home" or any("launcher" in part for part in parts)
+        if not home or time.monotonic() >= self._back_until:
+            raise Stop(f"{front} is in front, which is not an app of this run")
+        return front
+
+
+# --- Counting -------------------------------------------------------------------------------------------------
+
+
+class Seen(NamedTuple):
+    name: str | None  # the screen or pop-up
+    score: float
+    place: tuple[int, int]
+    count_screen: bool  # is the count screen's picture there too
+    counted: bool  # did this look count a level
+
+
+class Counter:
+    """Which screen of the pack is this, and is it a level won? Rules: docs/design.md, `Counting`."""
+
+    def __init__(self, pack: Pack, task: Task, goal: int, pictures: dict[str, np.ndarray]):
+        self.count, self.goal, self.task = 0, goal, task
+        self._pack, self._pictures = pack, pictures
+        self.parts: dict[str, Popup] = pack.flow.screens | pack.flow.popups
         self._expected = [task.start]
-        self._acted_on, self._acted_at = None, 0.0  # the last screen or pop-up, and when
         # A level counts once, and only after an action that can win it, chosen while the count screen was not there.
         self._may_count = False
         self._discard = False  # after back or restart, an old count screen may open again: the next one does not count
-        self._since, self._tries = 0.0, 0  # when the count last grew or a recovery was tried, and how many were
-        self._back_until = 0.0  # until then, the home screen in front means that our press of back closed the app
-        self._short_side = float("inf")  # of this phone, in its own pixels; until it is known, no swipe is allowed
 
-    def play(self) -> tuple[str, str]:
-        if self._goal <= self.count:
-            return "done", f"count reached {self._goal}"
-        self._phone.open(self._apps[0])
-        self._wait_for_app()
-        self._since = time.monotonic()
-        no_app_since = None
-        shown = ""  # not a name, so that the first look is logged
-        while True:
-            data = self._phone.screenshot()
-            front = self._front()  # asked after the screenshot, so that a window on top of it is noticed
-            now = time.monotonic()
-            if front is None:
-                no_app_since = no_app_since or now
-                if now - no_app_since >= NO_APP:
-                    raise Stop("Android does not say which app is in front")
-                time.sleep(LOOK_EVERY)
-                continue
-            no_app_since = None
-            if front not in self._apps:  # our press of back closed the app
-                self._restart(data)
-                continue
+    @property
+    def reached(self) -> bool:
+        return self.count >= self.goal
 
-            frame = Frame(data, self._pack)
-            self._short_side = frame.short_side
-            name, score, place, count_screen = self._look(frame)
-            counted = self._may_count and count_screen and self._count()
-            if counted:
-                self._since, self._tries = now, 0
-            done = self.count >= self._goal
-            waited = now - self._since >= self._task.stuck_after_seconds
-            if name != shown or counted:
-                self._log.step(data, screen=name, score=round(score, 3), action=None, count=self.count)
-                shown = name
-            if done:
-                return "done", f"count reached {self._goal}"
-            if waited and self._tries == 2:
-                seconds = self._task.stuck_after_seconds
-                what = f"on screen {name}, but the count does not grow" if name else "the pack does not know this screen"
-                return "stuck", f"{what}; back and a restart did not help ({seconds} s each)"
-            if waited and self._tries == 1:
-                self._restart(data)
-            elif waited:
-                self._log.step(data, screen=name, score=round(score, 3), action={"recover": "back"}, count=self.count)
-                if self._send("back"):
-                    self._recovered(tries=1)
-                    self._back_until = time.monotonic() + NO_APP
-                else:
-                    self._since, self._tries = time.monotonic(), 1  # nothing changed on the phone, but the try is used up
-            elif name and (name != self._acted_on or now - self._acted_at >= SAME_SCREEN):
-                self._act(name, frame, place, data, score, count_screen)
-            time.sleep(LOOK_EVERY)
-
-    def _look(self, frame: Frame) -> tuple[str | None, float, tuple[int, int], bool]:
-        """(the screen or pop-up, how well it fits, where, is the count screen's picture there too)"""
+    def look(self, frame: Frame) -> Seen:
         found = {}
 
         def fits(name: str) -> bool:
             if name not in found:
-                when = self._parts[name].when
+                when = self.parts[name].when
                 found[name] = frame.find(when, self._pictures[when.image])
-            return found[name][0] >= self._parts[name].when.threshold
+            return found[name][0] >= self.parts[name].when.threshold
 
         order = [*self._expected, *self._pack.flow.popups, *self._pack.flow.screens]
         name = next(filter(fits, order), None)
-        count_screen = fits(self._task.count)
-        return name, *(found[name] if name else (max(found.values())[0], (0, 0))), count_screen
+        count_screen = fits(self.task.count)
+        score, place = found[name] if name else (max(found.values())[0], (0, 0))
+        return Seen(name, score, place, count_screen, self._may_count and count_screen and self._count())
 
     def _count(self) -> bool:
         self._may_count = False
@@ -285,12 +339,83 @@ class Runner:
         self.count += 1
         return True
 
-    def _act(self, name: str, frame: Frame, place: tuple[int, int], data: bytes, score: float, count_screen: bool) -> None:
-        do: Do = self._parts[name].do
-        anchor = self._parts[name].when.anchor
+    def acted(self, seen: Seen) -> None:
+        """An action was carried out on this screen. One on a pop-up or an unknown screen changes nothing."""
+        if seen.name in self._pack.flow.screens:
+            self._expected = self._pack.flow.screens[seen.name].next
+            self._may_count = self.task.count in self._expected and not seen.count_screen
+
+    def went_back(self) -> None:
+        self._may_count, self._discard = False, True
+
+    def restarted(self) -> None:
+        self.went_back()
+        self._expected = [self.task.start]
+
+
+# --- Playing --------------------------------------------------------------------------------------------------
+
+
+class Runner:
+    def __init__(self, pack: Pack, counter: Counter, phone: Phone, log: Log):
+        self._pack, self._counter, self._log = pack, counter, log
+        self._guard = Guard(phone, [app.package for app in pack.info.apps])
+        self._acted_on, self._acted_at = None, 0.0  # the last screen or pop-up, and when
+        self._since, self._tries = 0.0, 0  # when the count last grew or a recovery was tried, and how many were
+
+    def play(self) -> tuple[str, str]:
+        counter, patience = self._counter, self._counter.task.stuck_after_seconds
+        if counter.reached:
+            return "done", f"count reached {counter.goal}"
+        self._guard.open()
+        self._since = time.monotonic()
+        shown = ""  # not a name, so that the first look is logged
+        while True:
+            data, image, front = self._guard.see()
+            now = time.monotonic()
+            if image is None:
+                if front:
+                    self._restart(data)
+                else:
+                    time.sleep(LOOK_EVERY)
+                continue
+
+            frame = Frame(image, self._pack)
+            seen = counter.look(frame)
+            name = seen.name
+            if seen.counted:
+                self._since, self._tries = now, 0
+            waited = now - self._since >= patience
+            if name != shown or seen.counted:
+                self._note(data, seen, None)
+                shown = name
+            if counter.reached:
+                return "done", f"count reached {counter.goal}"
+            if waited and self._tries == 2:
+                what = f"on screen {name}, but the count does not grow" if name else "the pack does not know this screen"
+                return "stuck", f"{what}; back and a restart did not help ({patience} s each)"
+            if waited and self._tries == 1:
+                self._restart(data)
+            elif waited:
+                self._note(data, seen, {"recover": "back"})
+                if self._guard.send("back"):
+                    counter.went_back()
+                    self._guard.may_have_closed()
+                self._since, self._tries = time.monotonic(), 1  # also if it was not sent: the try is used up
+            elif name and (name != self._acted_on or now - self._acted_at >= SAME_SCREEN):
+                self._act(seen, frame, data)
+            time.sleep(LOOK_EVERY)
+
+    def _note(self, data: bytes, seen: Seen, action: dict | None) -> None:
+        self._log.step(data, screen=seen.name, score=round(seen.score, 3), action=action, count=self._counter.count)
+
+    def _act(self, seen: Seen, frame: Frame, data: bytes) -> None:
+        part = self._counter.parts[seen.name]
+        do: Do = part.do
+        anchor = part.when.anchor
         moves = []
         if do.tap:
-            moves = [("tap", [place if do.tap == "match" else frame.move(anchor, *do.tap)])]
+            moves = [("tap", [seen.place if do.tap == "match" else frame.move(anchor, *do.tap)])]
         elif do.swipe:
             moves = [("swipe", [frame.move(anchor, *do.swipe[:2]), frame.move(anchor, *do.swipe[2:])])]
         elif do.back:
@@ -304,60 +429,19 @@ class Runner:
         pixels = [[number for point in points for number in frame.pixel(*point)] for _, points in moves]
         shown = [{kind: points[0] if kind == "tap" else points or True} for kind, points in moves]
         action = {"logic": shown} if do.logic else shown[0] if shown else {"wait": do.wait}
-        self._log.step(data, screen=name, score=round(score, 3), action=action, count=self.count)
+        self._note(data, seen, action)
         if do.wait:
             time.sleep(do.wait / 1000)
         for n, ((kind, _), at) in enumerate(zip(moves, pixels)):
-            if not self._send(kind, *at):
+            if not self._guard.send(kind, *at):
                 if n == 0:
                     return  # nothing was sent, so this cannot win a level, and an earlier touch still can
                 break
-        if name in self._pack.flow.screens:
-            self._expected = self._pack.flow.screens[name].next
-            self._may_count = self._task.count in self._expected and not count_screen
-        self._acted_on, self._acted_at = name, time.monotonic()
-
-    def _send(self, kind: str, *at: int) -> bool:
-        """Tap, swipe or back. The only place where they leave the runner, so nothing gets around this guard. False: not sent, look again."""
-        try:
-            if kind == "swipe" and at[1] * TOP_EDGE < self._short_side:
-                raise Stop("a swipe may not start at the top edge of the screen, where it can open the notifications")
-            if self._front() not in self._apps:
-                return False
-        except (Stop, PhoneError) as e:
-            raise Stop(f"{e}; this touch was not sent") from None
-        getattr(self._phone, kind)(*at)
-        self._back_until = 0.0
-        return True
-
-    def _front(self, opening: bool = False) -> str | None:
-        """An app of the pack, None, or the home screen if our press of back closed the app. Anything else ends the run."""
-        if self._phone.locked():
-            raise Stop("the phone is locked or its screen is off")
-        front = self._phone.front()
-        if front is None or front in self._apps or opening:
-            return front
-        *_, last = parts = front.lower().split(".")
-        home = last == "home" or any("launcher" in part for part in parts)
-        if not home or time.monotonic() >= self._back_until:
-            raise Stop(f"{front} is in front, which is not an app of this pack")
-        return front
+        self._counter.acted(seen)
+        self._acted_on, self._acted_at = seen.name, time.monotonic()
 
     def _restart(self, data: bytes) -> None:
-        self._log.step(data, screen=None, score=None, action={"recover": "restart"}, count=self.count)
-        self._phone.close(self._apps[0])
-        self._phone.open(self._apps[0])
-        self._wait_for_app()
-        self._recovered(tries=2)
-        self._expected, self._acted_on, self._back_until = [self._task.start], None, 0.0
-
-    def _recovered(self, tries: int) -> None:
-        self._may_count, self._discard = False, True
-        self._since, self._tries = time.monotonic(), tries
-
-    def _wait_for_app(self) -> None:
-        until = time.monotonic() + OPENING
-        while (front := self._front(opening=True)) not in self._apps:
-            if time.monotonic() >= until:
-                raise Stop(f"{self._apps[0]} did not open; in front is {front or 'no app'}")
-            time.sleep(LOOK_EVERY)
+        self._log.step(data, screen=None, score=None, action={"recover": "restart"}, count=self._counter.count)
+        self._guard.restart()
+        self._counter.restarted()
+        self._since, self._tries, self._acted_on = time.monotonic(), 2, None

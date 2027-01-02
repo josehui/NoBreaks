@@ -229,7 +229,8 @@ packs need neither file.
 
 Each step:
 
-1. Take a screenshot. Check that an app named by the pack is in front; otherwise do not tap.
+1. Take a screenshot. Check that the phone is not locked and that an app named by the pack is in front; otherwise stop. The same is checked
+   again right before every touch.
 2. Check the expected screens first, then pop-ups, then all other screens. This lets a run continue from an unexpected place.
 3. Do the screen's action. Save the screenshot and action to the log.
 4. Check progress. Finish when the goal is reached.
@@ -243,6 +244,24 @@ If no screen matches, several repeats bring no progress, or the app closes:
 |3|Stop safely, notify, save an incident for repair|0|
 
 A pack never changes during a run.
+
+### Before every touch
+
+Taps, swipes and back leave the runner at one place, which asks Appium two things each time: is the phone locked, and which app is in front?
+A pack cannot change this. The run stops, and the touch is not sent, when:
+
+- the phone is locked or its screen is off. Appium goes on naming the game behind the lock screen, so the app in front is not enough.
+- another app is in front. One exception: when the runner's own back closed the app and the home screen shows within 5 s, the app is restarted.
+  A home screen is recognised by its name (`launcher`, or `home` at the end); one with another name stops the run.
+- a swipe starts in the top sixth of the screen's short side. It could pull down the notifications, which Appium does not report.
+
+If Android names no app for a moment, the touch is dropped and the runner looks again.
+
+What this cannot stop:
+
+- A window that opens between the answer and the touch. Appium cannot do both in one step.
+- Windows over the game that Appium does not report: notifications pulled down by the user or popping up, floating bubbles, the other half of a
+  split screen. Turn on Do Not Disturb, and leave the phone alone during a run.
 
 ### Counting
 
@@ -326,8 +345,8 @@ folder. Combining local repairs with an update is not automatic in the first ver
 |Threat|Protection|
 |---|---|
 |Pack code attacks the computer|Deno with no permissions, no package downloads, a memory limit and a time limit per call. Deno itself [advises more than one layer](https://docs.deno.com/runtime/fundamentals/security/), so add operating-system isolation before release 2. Until then, only run packs whose code you wrote or read: a hole in Deno would give that code your rights|
-|Pack acts in another app|Taps are allowed only while a named app is in front. Settings, app stores and payment apps can never be named|
-|Accidental purchase|The Google Play purchase window belongs to another app, so taps are blocked. In-game prices are checked before AI-chosen taps. Use an account with no payment method|
+|Pack acts in another app|Before every touch: the phone is not locked and a named app is in front ([limits](#before-every-touch)). Settings, app stores and payment apps can never be named|
+|Accidental purchase|The Google Play purchase window belongs to another app, so the run stops, unless it opens in the very moment of a touch. In-game prices are checked before AI-chosen taps. Use an account with no payment method|
 |Text on screen or in a pack misleads the AI|The AI can use only the listed tools, and each answer is checked in code|
 |Private data in shared files|Settings stay outside packs; images are reviewed before export|
 |Screenshots sent to AI|Only to the user's own endpoint, and logged. Use a phone with no personal accounts|

@@ -32,6 +32,7 @@ class Phone:
             "appium:automationName": "UiAutomator2",
             "appium:noReset": True,  # keeps the player's progress and login
             "appium:newCommandTimeout": 300,  # a pack may wait for 60 s, which is also Appium's default limit
+            "appium:skipUnlock": True,  # otherwise the driver unlocks a phone that has no PIN
         }
         answer = self._call("POST", "/session", {"capabilities": {"alwaysMatch": wanted, "firstMatch": [{}]}}, timeout=180)
         session = answer.get("sessionId") if isinstance(answer, dict) else None
@@ -58,6 +59,13 @@ class Phone:
         if app is not None and not isinstance(app, str):
             raise PhoneError("Appium did not say which app is in front")
         return app or None
+
+    def locked(self) -> bool:
+        """Is the lock screen there, or the screen off? `front` does not tell: it goes on naming the app behind it."""
+        locked = self._mobile("isLocked")
+        if not isinstance(locked, bool):
+            raise PhoneError("Appium did not say whether the phone is locked")
+        return locked
 
     def open(self, app: str) -> None:
         self._mobile("activateApp", appId=app)

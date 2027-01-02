@@ -11,7 +11,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from nobreaks.pack import Do, Pack, Popup, Task, When
+from nobreaks import sandbox
+from nobreaks.pack import Do, Logic, Pack, Popup, Task, When
 from nobreaks.phone import Phone, PhoneError
 
 LOOK_EVERY = 0.25  # seconds between two looks at the screen
@@ -38,7 +39,7 @@ def run(pack: Pack, task: str | None, settings: dict[str, str], url: str) -> dic
         with Phone(url) as phone:
             runner = Runner(pack, chosen, goal, pictures, phone, log)
             result, reason = runner.play()
-    except (Stop, PhoneError) as e:
+    except (Stop, PhoneError, sandbox.SandboxError) as e:
         result, reason = "stopped", str(e)
     except OSError as e:
         result, reason = "stopped", f"cannot write the log of this run: {e.strerror or e}"
@@ -87,7 +88,7 @@ def _pictures(pack: Pack) -> dict[str, np.ndarray]:
         if part.when.text:
             raise Stop(f"{name} is recognised by reading text, which nobreaks cannot do yet")
         if part.do.logic:
-            raise Stop(f"{name} needs pack code (logic), which nobreaks cannot run yet")
+            sandbox.check()
         file = part.when.image
         data = pack.files[f"images/{file}"]
         raw = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
@@ -172,6 +173,14 @@ class Frame:
         difference = np.sqrt(np.maximum(cv2.matchTemplate(area, picture, cv2.TM_SQDIFF), 0) / picture.size) / 255
         _, score, _, (x, y) = cv2.minMaxLoc(np.nan_to_num(np.minimum(fit, 1 - difference), nan=-1.0))
         return score, (left + x + wide // 2, top + y + high // 2)
+
+    def cut(self, logic: Logic) -> tuple[tuple[int, int], np.ndarray]:
+        """(where the region of pack code starts, its picture as RGBA)"""
+        x, y, width, height = logic.region
+        x, y = self.move(logic.anchor, x, y)
+        if x < 0 or y < 0 or x + width > self._image.shape[1] or y + height > self._image.shape[0]:
+            raise Stop(f"the region for pack code, {list(logic.region)}, is not wholly on the screen of this phone")
+        return (x, y), cv2.cvtColor(self._image[y : y + height, x : x + width], cv2.COLOR_BGR2RGBA)
 
     def pixel(self, x: int, y: int) -> tuple[int, int]:
         """The same place on the phone."""
@@ -276,11 +285,21 @@ class Runner:
     def _act(self, name: str, frame: Frame, place: tuple[int, int], data: bytes, score: float, count_screen: bool) -> None:
         do: Do = self._parts[name].do
         anchor = self._parts[name].when.anchor
-        points = [place] if do.tap == "match" else [frame.move(anchor, *do.tap)] if do.tap else []
-        if do.swipe:
-            points = [frame.move(anchor, *do.swipe[:2]), frame.move(anchor, *do.swipe[2:])]
-        pixels = [number for point in points for number in frame.pixel(*point)]
-        action = {"tap": points[0]} if do.tap else {"swipe": points} if do.swipe else {"back": True} if do.back else {"wait": do.wait}
+        moves = []
+        if do.tap:
+            moves = [("tap", [place if do.tap == "match" else frame.move(anchor, *do.tap)])]
+        elif do.swipe:
+            moves = [("swipe", [frame.move(anchor, *do.swipe[:2]), frame.move(anchor, *do.swipe[2:])])]
+        elif do.logic:
+            (left, top), picture = frame.cut(do.logic)
+            for kind, at in sandbox.ask(self._pack, picture.shape[1], picture.shape[0], picture.tobytes()):
+                moves.append((kind, [(left + x, top + y) for x, y in zip(at[::2], at[1::2])]))
+            # Nothing to do yet, or another app came while the code was thinking: as if we had not looked.
+            if not moves or self._phone.front() not in self._apps:
+                return
+        pixels = [[number for point in points for number in frame.pixel(*point)] for _, points in moves]
+        shown = [{kind: points[0] if kind == "tap" else points} for kind, points in moves]
+        action = {"logic": shown} if do.logic else shown[0] if shown else {"back": True} if do.back else {"wait": do.wait}
         self._log.step(data, screen=name, score=round(score, 3), action=action, count=self.count)
         if name in self._pack.flow.screens:
             self._expected = self._pack.flow.screens[name].next
@@ -288,8 +307,12 @@ class Runner:
         self._back_until = 0.0
         if do.wait:
             time.sleep(do.wait / 1000)
-        else:
-            self._send(self._phone.tap if do.tap else self._phone.swipe if do.swipe else self._phone.back, *pixels)
+        elif do.back:
+            self._send(self._phone.back)
+        for n, ((kind, _), at) in enumerate(zip(moves, pixels)):
+            if n and self._phone.front() not in self._apps:
+                break  # the next look decides what to do about it
+            self._send(self._phone.tap if kind == "tap" else self._phone.swipe, *at)
         self._acted_on, self._acted_at = name, time.monotonic()
 
     def _send(self, touch, *pixels: int) -> None:

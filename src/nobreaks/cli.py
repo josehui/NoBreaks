@@ -21,14 +21,20 @@ def main() -> None:
     run = commands.add_parser("run", help="play a pack on the phone")
     run.add_argument("pack", help="the pack's folder")
     run.add_argument("task", nargs="?", help="may be left out if the pack has one task")
-    run.add_argument("--set", action="append", default=[], type=_setting, metavar="NAME=VALUE", help="change a setting of the pack")
-    run.add_argument("--appium", default="http://127.0.0.1:4723", metavar="URL", help="default: %(default)s")
-    run.add_argument("--json", action="store_true", help="end with one line of JSON: result, reason, count, ai_calls")
+    agent = commands.add_parser("agent", help="let the AI play an app by itself; each step sends a screenshot to your AI endpoint")
+    agent.add_argument("app", help="its package name, such as org.example.game")
+    agent.add_argument("--goal", required=True, metavar="TEXT", help="what the AI is to reach, in your words")
+    agent.add_argument("--max-calls", type=int, default=100, metavar="N", help="questions to the AI at most; default: %(default)s")
+    agent.add_argument("--judge", metavar="PACK", help="the folder of a pack that counts, and decides when the goal is reached")
+    for command in (run, agent):
+        command.add_argument("--set", action="append", default=[], type=_setting, metavar="NAME=VALUE", help="change a setting of the pack")
+        command.add_argument("--appium", default="http://127.0.0.1:4723", metavar="URL", help="default: %(default)s")
+        command.add_argument("--json", action="store_true", help="end with one line of JSON: result, reason, count, ai_calls and more")
     commands.add_parser("ai-check", help="tell whether the AI endpoint in config.toml can be used")
     args = parser.parse_args()
     if args.command == "ai-check":
         sys.exit(_ai_check())
-    sys.exit(_check(args.pack) if args.command == "check" else _run(args))
+    sys.exit(_check(args.pack) if args.command == "check" else _play(args))
 
 
 def _check(folder: str) -> int:
@@ -54,23 +60,41 @@ def _ai_check() -> int:
     return 0
 
 
-def _run(args: argparse.Namespace) -> int:
+def _play(args: argparse.Namespace) -> int:
+    """`run` and `agent`"""
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, _interrupt)
-    summary = {"result": "stopped", "reason": "stopped by the user", "count": 0, "ai_calls": 0}
+    by_ai = args.command == "agent"
+    folder = args.judge if by_ai else args.pack
+    summary = {"result": "stopped", "reason": "stopped by the user"}
+    summary |= {} if folder is None else {"count": 0}
+    summary |= {"ai_calls": 0} | ({"tokens_in": 0, "tokens_out": 0} if by_ai else {})
     try:
-        pack = load(args.pack)
-        from nobreaks.runner import run  # here, because `check` does not need OpenCV, which is slow to load
+        pack = None if folder is None else load(folder)
+        # Imported here, because `check` does not need OpenCV, which is slow to load.
+        if by_ai:
+            from nobreaks.agent import play
 
-        summary = run(pack, args.task, dict(args.set), args.appium)
+            summary = play(args.app, args.goal, args.max_calls, pack, dict(args.set), args.appium)
+        else:
+            from nobreaks.runner import run
+
+            summary = run(pack, args.task, dict(args.set), args.appium)
     except PackError as e:
-        _print_problems(args.pack, e)
+        _print_problems(folder, e)
         summary["reason"] = "the pack is refused: " + ": ".join(e.problems[0])
     except KeyboardInterrupt:
         pass
     summary["reason"] = _shown(summary["reason"])
-    print(json.dumps(summary) if args.json else "{result}: {reason} (count {count}, AI calls {ai_calls})".format(**summary))
+    print(json.dumps(summary) if args.json else _in_words(**summary))
     return 0 if summary["result"] == "done" else 1
+
+
+def _in_words(result: str, reason: str, ai_calls: int, count: int | None = None, **tokens: int | None) -> str:
+    numbers = [] if count is None else [f"count {count}"]
+    numbers.append(f"AI calls {ai_calls}")
+    numbers += [f"{name.replace('_', ' ')} {'unknown' if n is None else n}" for name, n in tokens.items()]
+    return f"{result}: {reason} ({', '.join(numbers)})"
 
 
 def _interrupt(*_) -> None:

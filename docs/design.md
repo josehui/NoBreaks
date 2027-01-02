@@ -269,6 +269,9 @@ A level counts when the image of the `count` screen is found, and the last actio
 while that image was not there. One action gives at most one count. After the runner pressed back or restarted the app, the next level
 is not counted, because the old "won" dialog may have opened again. So the count is rather too low than too high.
 
+In agent mode with `--judge` the same rules hold. A press of back by the AI is followed by one level that is not counted, like one of the runner.
+"While that image was not there" is judged by a look taken after the AI has answered, not by the picture it got: a level may be won while it thinks.
+
 Two cases cannot be told apart from images, and count one too many:
 
 - A "won" dialog from before the run opens a moment after the board. At most once per run.
@@ -292,7 +295,8 @@ Each question holds a picture and the tools of the moment, and expects one tool 
 - **Places are numbers from 0 to 1000** across and down the picture, whatever its size. Models disagree about pixels once a picture is scaled.
 - Every answer is checked in code: known tool, right arguments, place inside the picture. A wrong one is never carried out.
 - Touches go through the same guard as those of a pack ([Before every touch](#before-every-touch)). It asks again after the AI has answered.
-- Calls and tokens are counted from what the endpoint reports, as `ai_calls`, `tokens_in` and `tokens_out`. The key is never logged or shown.
+- Calls and tokens are counted from what the endpoint reports, as `ai_calls`, `tokens_in` and `tokens_out`, also for answers that cannot be used. A
+  failed question is a call without tokens. Tokens are `null` if an answer came without them. The key is never logged or shown.
 - Errors never quote a setting or the endpoint, because either can hold the key. They give the HTTP status and the likely causes. An answer
   that holds the key is refused.
 - The key and the pictures go only to `url`: no proxy is used, and no redirect is followed. Nothing is asked twice by itself.
@@ -329,6 +333,21 @@ nobreaks agent <app> --goal "..." [--max-calls N] [--judge <pack> --set levels=N
 The AI chooses every action. No pack is needed, and none is made. Without `--judge`, the run ends when the AI says it is done, and the result
 says that this is only the AI's word. With `--judge`, a pack counts as it does in a normal run and decides when the goal is reached. That
 makes a fair comparison with the pack itself: same start, same goal, same counter.
+
+|The run ends when|`result`|
+|---|---|
+|the count reaches the goal; without `--judge`, the AI says done|`done`|
+|the AI gives up|`stuck`|
+|with `--judge`, the AI says done too early|`stopped`|
+|3 answers in a row cannot be used, or the AI was asked `--max-calls` times (normally 100)|`stopped`|
+|another app is in front, the phone is locked, or Appium fails|`stopped`|
+
+- **What the AI gets:** the goal, one picture, and its last 10 actions as text. Each picture is taken at least 1 s after the last action.
+- **Old answers are dropped.** With `--judge`, the pack looks once more after each answer. If the app was not in front then, or had to be restarted,
+  the answer is about an old picture: it is not carried out, and the AI is asked again.
+- Each line of `steps.jsonl` about an answer has `ai_seconds` and `carried_out`, and `error` if the action was not carried out.
+- **Limits:** the screen can move on while the AI thinks, and the touch then lands on something else in the same app. If the AI's own back closes
+  the app, it is opened again only if NoBreaks sees that within 5 s. An AI that thinks longer ends the run.
 
 ## Recording
 
@@ -429,7 +448,7 @@ folder. Combining local repairs with an update is not automatic in the first ver
 |---|---|
 |Pack code attacks the computer|Deno with no permissions, no package downloads, a memory limit and a time limit per call. Deno itself [advises more than one layer](https://docs.deno.com/runtime/fundamentals/security/), so add operating-system isolation before release 2. Until then, only run packs whose code you wrote or read: a hole in Deno would give that code your rights|
 |Pack acts in another app|Before every touch: the phone is not locked and a named app is in front ([limits](#before-every-touch)). Settings, app stores and payment apps can never be named|
-|Accidental purchase|The Google Play purchase window belongs to another app, so the run stops, unless it opens in the very moment of a touch. In-game prices are checked before AI-chosen taps. Use an account with no payment method|
+|Accidental purchase|The Google Play purchase window belongs to another app, so the run stops, unless it opens in the very moment of a touch. Prices inside a game are not checked: the AI is only told not to spend. Use an account with no payment method|
 |Text on screen or in a pack misleads the AI|The AI can use only the listed tools, and each answer is checked in code|
 |Private data in shared files|Settings stay outside packs; images are reviewed before export|
 |Screenshots sent to AI|Only to the user's own endpoint, and logged. Use a phone with no personal accounts|

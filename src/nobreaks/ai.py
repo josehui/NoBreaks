@@ -31,11 +31,14 @@ class AIError(Exception):
 
 
 class AI:
-    """Reads config.toml once. Nothing is sent before `ask`."""
+    """Reads config.toml once. Nothing is sent before `ask`. Keeps what all questions cost together."""
 
     def __init__(self):
         self._url, self._key, self._model = _settings()
         self._http = build_opener(ProxyHandler({}), _NoRedirects)  # a proxy must never see the screenshots
+        self.calls = 0  # questions sent, also those that failed
+        self.tokens_in: int | None = 0  # as the endpoint reports; None: unknown, because an answer came without them
+        self.tokens_out: int | None = 0
 
     def ask(self, text: str, picture: bytes, tools: list[dict]) -> tuple[str, dict]:
         """Ask once about a PNG. Returns the name of the one tool the AI chose, and its arguments, which are not checked."""
@@ -46,7 +49,14 @@ class AI:
             "tools": tools,
             "stream": False,  # some endpoints stream when this is missing
         }
-        name, arguments = _tool_call(self._send(question))
+        self.calls += 1
+        answer = self._send(question)
+        try:
+            answer = json.loads(answer) if len(answer) <= MAX_ANSWER else None
+        except (ValueError, RecursionError):
+            answer = None
+        self._add_tokens(answer)  # before the answer is judged: one that cannot be used has its price too
+        name, arguments = _tool_call(answer)
         if name not in [tool["function"]["name"] for tool in tools]:
             raise AIError(NOT_AS_ASKED)
         # Both sides are encoded in the same way, so a key that the endpoint wrote with escapes is found too.
@@ -57,6 +67,14 @@ class AI:
         if leak:
             raise AIError("the answer contains the key, so it is not used")
         return name, arguments
+
+    def _add_tokens(self, answer) -> None:
+        usage = answer.get("usage") if isinstance(answer, dict) else None
+        new = [usage.get(name) if isinstance(usage, dict) else None for name in ("prompt_tokens", "completion_tokens")]
+        if any(type(n) is not int or n < 0 for n in new) or self.tokens_in is None:
+            self.tokens_in = self.tokens_out = None
+        else:
+            self.tokens_in, self.tokens_out = self.tokens_in + new[0], self.tokens_out + new[1]
 
     def _send(self, question: dict) -> bytes:
         headers = {
@@ -69,7 +87,7 @@ class AI:
         try:
             # ponytail: the time limit is for each silence, not in total; add a deadline if an endpoint ever trickles.
             with self._http.open(request, timeout=TIMEOUT) as answer:
-                body = answer.read(MAX_ANSWER + 1)
+                return answer.read(MAX_ANSWER + 1)
         except HTTPError as e:
             e.close()
             raise AIError(_refusal(e.code)) from None
@@ -77,9 +95,6 @@ class AI:
             raise AIError(f"no answer from the AI endpoint: {_reason(e)}") from None
         except (HTTPException, ValueError):
             raise AIError(NOT_COMPATIBLE) from None
-        if len(body) > MAX_ANSWER:
-            raise AIError(NOT_COMPATIBLE)
-        return body
 
 
 def check() -> None:
@@ -177,14 +192,13 @@ def _reason(e: OSError) -> str:
     return getattr(e, "strerror", None) or "the connection was closed"
 
 
-def _tool_call(body: bytes) -> tuple[str, dict]:
+def _tool_call(answer) -> tuple[str, dict]:
     try:
-        answer = json.loads(body)
         if isinstance(answer, dict) and answer.get("error") and not answer.get("choices"):
             raise AIError(REPORTED)
         calls = answer["choices"][0]["message"].get("tool_calls") or []
         calls = [(call["function"]["name"], call["function"]["arguments"]) for call in calls]
-    except (AttributeError, LookupError, TypeError, ValueError, RecursionError):
+    except (AttributeError, LookupError, TypeError):
         raise AIError(NOT_COMPATIBLE) from None
     if len(calls) != 1:
         raise AIError(NOT_AS_ASKED)

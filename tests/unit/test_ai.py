@@ -256,3 +256,34 @@ def test_settings_file_that_others_can_read(check):
     with server() as (url, got):
         refused(check(url, mode=0o640), "chmod 600")
     assert not got
+
+
+def test_calls_and_tokens_add_up(tmp_path, monkeypatch):
+    """Also for answers that cannot be used. A failed question is a call without tokens."""
+    monkeypatch.setenv("NOBREAKS_HOME", str(tmp_path))
+    tools = [{"type": "function", "function": {"name": "answer"}}]
+    usage = {"usage": {"prompt_tokens": 100, "completion_tokens": 7}}
+    with server(GOOD | usage) as (good, _), server({"choices": [{"message": {"content": "words"}}]} | usage) as (words, _), \
+            server({"error": "x"} | usage, 500) as (broken, _), server() as (silent, _), \
+            server(GOOD | {"usage": {"prompt_tokens": True, "completion_tokens": "7"}}) as (odd, _):  # fmt: skip
+        config = tmp_path / "config.toml"
+        config.write_text(f"[ai]\nurl = '{good}'\nkey = 'k'\nmodel = 'm'\n")
+        config.chmod(0o600)
+        asked = ai.AI()
+
+        def after(url):
+            asked._url = url
+            try:
+                asked.ask("", b"", tools)
+            except ai.AIError:
+                pass
+            return asked.calls, asked.tokens_in, asked.tokens_out
+
+        assert after(good) == (1, 100, 7)
+        assert after(words) == (2, 200, 14)
+        assert after(broken) == (3, 200, 14)
+        assert after(good) == (4, 300, 21)
+        assert after(silent) == (5, None, None)  # the sum is unknown from here on
+        assert after(good) == (6, None, None)
+        asked.tokens_in = asked.tokens_out = 0
+        assert after(odd) == (7, None, None)

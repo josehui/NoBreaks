@@ -139,7 +139,7 @@
       "notes": "A wrong tap can spend money. On the real phone Appium went on naming the game as the app in front while the lock screen covered it, so both must be asked (`mobile: isLocked`). The check belongs at the single place where touches leave the runner, so later features such as AI rescue cannot go around it. Ads that open another app also stop the run for now; returning to the game is part of M2. Was T0; the Director lowered it to T1 for the night of 2027-01-01 by approving the plan PR, because the first real game has no purchases and no adverts."
     },
     {
-      "status": "blocked",
+      "status": "todo",
       "claimed_by": null,
       "pr": null,
       "id": "M1-05",

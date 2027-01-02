@@ -1,5 +1,6 @@
 """`nobreaks ai-check` against endpoints that fail in every way, and that try to get the key shown or sent elsewhere."""
 
+import base64
 import json
 import socket
 import sys
@@ -98,7 +99,10 @@ def test_good_endpoint(check):
         code, text = check(url + "/v1/")
     assert code == 0 and "Screenshots will be sent" in text
     (headers, body), = got
-    assert json.loads(body)["stream"] is False
+    question = json.loads(body)
+    assert question["stream"] is False
+    picture = question["messages"][0]["content"][1]["image_url"]["url"].removeprefix("data:image/png;base64,")
+    assert base64.b64decode(picture, validate=True).startswith(b"\x89PNG\r\n")
     assert headers["User-Agent"].startswith("nobreaks/") and headers["Authorization"] == f"Bearer {KEY}"
 
 
@@ -106,6 +110,7 @@ def test_good_endpoint(check):
     (calls(("answer", '{"number": 3}')), "picture"),
     (calls(("answer", '{"number": 0}')), "picture"),
     (calls(("answer", "{}")), "picture"),
+    (calls(("answer", '{"number": "1"}')), "tool"),
     (calls(("shell", '{"number": 1}')), "tool"),
     (calls(("answer", '{"number": 1}'), ("answer", '{"number": 1}')), "tool"),
     (calls(("answer", '{"number": ')), "tool"),
@@ -115,6 +120,7 @@ def test_good_endpoint(check):
     ({"choices": [{"message": {"content": "blue"}}]}, "tool"),
     ({"choices": []}, "OpenAI-compatible"),
     ({"choices": [{"message": {"tool_calls": [1]}}]}, "OpenAI-compatible"),
+    ({"error": {"message": f"no such model, or wrong key {KEY}"}}, "`key`, `url` and `model`"),
     ([], "OpenAI-compatible"),
     ("<html>", "OpenAI-compatible"),
     (DEEP, "OpenAI-compatible"),
@@ -122,6 +128,20 @@ def test_good_endpoint(check):
 def test_unusable_answer(check, answer, word):
     with server(answer) as (url, _):
         refused(check(url), word)
+
+
+def test_arguments_too_deep_to_encode_again(check, monkeypatch):
+    """The depth that can be read but not written depends on the Python version, so the encoding is made to fail."""
+    dumps = json.dumps
+
+    def fail_on_answer(value):
+        if isinstance(value, list):  # only the name and arguments of the answer are encoded as a list
+            raise RecursionError
+        return dumps(value)
+
+    monkeypatch.setattr(json, "dumps", fail_on_answer)
+    with server() as (url, _):
+        refused(check(url), "tool")
 
 
 @pytest.mark.parametrize("status, words", [

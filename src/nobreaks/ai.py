@@ -23,6 +23,7 @@ MAX_ANSWER = 10_000_000  # bytes
 SECRET = 8  # a shorter key is a dummy such as "none", which may well be a word in an answer
 NOT_COMPATIBLE = "the answer is not from an OpenAI-compatible endpoint; check `url` in config.toml"
 NOT_AS_ASKED = "the model did not use the tool as asked; choose a `model` that can use tools"
+REPORTED = "the endpoint sent an error, not an OpenAI-compatible answer; check `key`, `url` and `model` in config.toml"
 
 
 class AIError(Exception):
@@ -49,7 +50,11 @@ class AI:
         if name not in [tool["function"]["name"] for tool in tools]:
             raise AIError(NOT_AS_ASKED)
         # Both sides are encoded in the same way, so a key that the endpoint wrote with escapes is found too.
-        if len(self._key) >= SECRET and json.dumps(self._key)[1:-1] in json.dumps([name, arguments]):
+        try:
+            leak = len(self._key) >= SECRET and json.dumps(self._key)[1:-1] in json.dumps([name, arguments])
+        except RecursionError:  # one level deeper than what could just be read
+            raise AIError(NOT_AS_ASKED) from None
+        if leak:
             raise AIError("the answer contains the key, so it is not used")
         return name, arguments
 
@@ -93,6 +98,8 @@ def check() -> None:
         cv2.imencode(".png", picture)[1].tobytes(),
         [{"type": "function", "function": tool}],
     )
+    if isinstance(arguments.get("number"), str):  # perhaps the right colour, but not what the tool takes
+        raise AIError(NOT_AS_ASKED)
     if arguments.get("number") != 1:
         raise AIError("the model used the tool, but did not see what is in the picture; choose a `model` that takes pictures")
 
@@ -172,7 +179,10 @@ def _reason(e: OSError) -> str:
 
 def _tool_call(body: bytes) -> tuple[str, dict]:
     try:
-        calls = json.loads(body)["choices"][0]["message"].get("tool_calls") or []
+        answer = json.loads(body)
+        if isinstance(answer, dict) and answer.get("error") and not answer.get("choices"):
+            raise AIError(REPORTED)
+        calls = answer["choices"][0]["message"].get("tool_calls") or []
         calls = [(call["function"]["name"], call["function"]["arguments"]) for call in calls]
     except (AttributeError, LookupError, TypeError, ValueError, RecursionError):
         raise AIError(NOT_COMPATIBLE) from None

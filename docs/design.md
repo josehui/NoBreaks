@@ -330,6 +330,56 @@ The AI chooses every action. No pack is needed, and none is made. Without `--jud
 says that this is only the AI's word. With `--judge`, a pack counts as it does in a normal run and decides when the goal is reached. That
 makes a fair comparison with the pack itself: same start, same goal, same counter.
 
+## Working with an agent
+
+Planned for M3. Three parts, each thin:
+
+|Part|Does|
+|---|---|
+|`nobreaks setup`|Checks each requirement in order: tools, phone or emulator, connection, settings of the phone, AI. Repairs what it can, then names the one next step and who has to do it. `--json` for agents|
+|`nobreaks mcp`|The commands and the learning tools of [the table above](#the-ai), for an agent on the same computer, over standard input and output. The agent is the AI, so no endpoint is needed|
+|`SKILL.md`|In the [Agent Skills](https://agentskills.io/specification) format. Which command when, when to ask the person, what never to do. Facts that can change belong in the output of `setup`, not here|
+
+- **Same guard, same checks.** A touch sent through `nobreaks mcp` passes [Before every touch](#before-every-touch), and a pack counts as
+  learned only after three runs without AI. The agent cannot declare it learned.
+- **The person agrees to the goal, not the agent.** `confirm_goal` makes the server ask the person, through
+  [MCP elicitation](https://modelcontextprotocol.io/specification/2025-06-18/client/elicitation). If the agent's program does not support that,
+  the person agrees with a command in their own terminal. Until then every touch is refused. No tool takes the answer as an argument, and
+  approving a repair works the same way. An agent with a shell could still run that command itself: the skill forbids it, and its approval
+  prompt shows it.
+- **AI use:** we count the tool calls and pictures, but cannot see the agent's tokens. They are shown as unknown, not as 0.
+- **Rescue in a run that nobody watches still needs an endpoint.** Without one, the run stops and waits for the agent or the person.
+- A chat in a browser, without access to the computer, cannot use this.
+
+### What the agent path risks
+
+Such an agent may run any command with the user's rights. We cannot enforce anything outside our own tools, so these risks are reduced, not removed.
+
+|Risk|Response|
+|---|---|
+|Text on the screen or in a pack misleads the agent, and it reads, changes or sends files and keys on the computer. A spare phone does not help|`setup` and the skill tell the person to keep the agent's approval prompts on, and never to use a mode that skips them. Results of our tools mark text from screens and packs as data, not instructions. Safer still: a separate computer user or a container without private files|
+|An imported pack is written to mislead|`nobreaks mcp` can run an imported pack, but does not show its text or repair it. That needs the built-in loop, which has no commands|
+|The agent uses `adb` directly, around the guard, the log and the goal question|The skill forbids it, which does not prevent it. Use a phone or emulator without valuable accounts or a payment method|
+|Pictures of the screen go to the agent's provider, under its terms|`setup` and the goal question say so before the first picture is given. Each picture given is logged, with the name of the agent's program. Use a phone with no personal accounts|
+
+**What is left:** marking text as data does not stop every attack, and a person can approve a bad command. We accept this for the screens of apps
+the user chose and for packs the user made, and say it at setup.
+
+## Emulator
+
+Planned for M3, if the check (M3-01) shows that enough games run. For Appium it is one more device, so packs, guard and runner stay as they are.
+
+- It needs hardware virtualization and several GB of memory and disk. `setup` checks this before anything is downloaded.
+- The user installs it and accepts its terms. We never bundle it: the [terms](https://developer.android.com/studio/terms) of Google's Android SDK
+  forbid redistribution, and limit use to developing apps.
+- Apps can [tell that it is not a real phone](https://developer.android.com/google/play/integrity/verdicts). We do nothing against that.
+
+## Web page
+
+Planned for M3, on the runner computer: packs, learn, record, run, stop, live picture, AI use. It calls the same functions as the commands.
+It listens only on this computer. Because any website in the user's browser can send requests there, it must refuse those that do not
+come from its own page.
+
 ## Recording
 
 ```text
@@ -346,7 +396,7 @@ frames/          places are pixels of the screen; the last line has "do": null a
 ```
 
 Only while the named app is in front; everything else is left out. Typing inside that app is recorded, so do not log in while recording.
-A recording stays on the computer, but learning from it sends its pictures to the AI endpoint.
+A recording stays on the computer, but learning from it sends its pictures to the AI endpoint, or to the provider of the user's agent.
 
 It shows the way through menus and what a good move looks like. It does not show why a move was chosen, so the AI still has to work out the
 rules, and the pack is tried in the same way as without a recording.
@@ -356,9 +406,10 @@ rules, and the pack is tried in the same way as without a recording.
 
 ## Learning and repair
 
-**Decision: a small built-in loop, not an outside coding agent.** Customers have only an AI
-endpoint, and an imported pack may contain text that tries to mislead the AI. A general coding agent can run any command; our
-loop can use only the tools of [the table above](#the-ai).
+**Decision: our tools give the AI a few actions, and never the computer.** A small built-in loop uses them with the user's AI endpoint. Some
+customers have only an endpoint, and an imported pack may contain text that tries to mislead the AI: our loop can use only the tools of
+[the table above](#the-ai). From M3 on, the user's own agent can use the same tools instead. It can also run any command, so this protection does
+not hold there: see [What the agent path risks](#what-the-agent-path-risks).
 
 ```text
 nobreaks learn <app> --goal "..." --out <folder> [--from <recording>] [--max-calls N]
@@ -425,16 +476,19 @@ folder. Combining local repairs with an update is not automatic in the first ver
 
 ## Security
 
+The protections hold for what goes through NoBreaks. The user's own agent can also act outside it: see
+[What the agent path risks](#what-the-agent-path-risks).
+
 |Threat|Protection|
 |---|---|
 |Pack code attacks the computer|Deno with no permissions, no package downloads, a memory limit and a time limit per call. Deno itself [advises more than one layer](https://docs.deno.com/runtime/fundamentals/security/), so add operating-system isolation before release 2. Until then, only run packs whose code you wrote or read: a hole in Deno would give that code your rights|
-|Pack acts in another app|Before every touch: the phone is not locked and a named app is in front ([limits](#before-every-touch)). Settings, app stores and payment apps can never be named|
-|Accidental purchase|The Google Play purchase window belongs to another app, so the run stops, unless it opens in the very moment of a touch. In-game prices are checked before AI-chosen taps. Use an account with no payment method|
-|Text on screen or in a pack misleads the AI|The AI can use only the listed tools, and each answer is checked in code|
+|Pack acts in another app|Before every touch: the phone is not locked and a named app is in front ([limits](#before-every-touch)). Settings, app stores and payment apps can never be named. An agent that uses `adb` directly is not checked|
+|Accidental purchase|The Google Play purchase window belongs to another app, so the run stops, unless it opens in the very moment of a touch. In-game money is [not protected by code](#the-ai). An agent that uses `adb` directly is not stopped. Use an account with no payment method|
+|Text on screen or in a pack misleads the AI|Built-in loop: the AI can use only the listed tools, and each answer is checked in code. User's own agent: it may have a shell, so files and keys on the computer are at risk too. Keep its approval prompts on; no text or repair of imported packs through MCP|
 |Private data in shared files|Settings stay outside packs; images are reviewed before export|
-|Screenshots sent to AI|Only to the user's own endpoint, and logged. Use a phone with no personal accounts|
+|Screenshots sent to AI|Built-in loop: only to the user's own endpoint, and logged. User's own agent: to its provider; the person is told first, and each picture we give is logged. Use a phone with no personal accounts|
 |Someone else controls the phone|Never expose adb or Appium to the internet. Appium listens only on the runner computer|
-|Leaked AI key|Stored outside packs, readable only by the user, never logged|
+|Leaked AI key|Stored outside packs, readable only by the user, never logged. The user's own agent has the user's rights and could read it; learning through the agent needs no key|
 
 ## Storage and commands
 
@@ -463,7 +517,7 @@ Our own packs live in a separate private repo. Checks in this public repo reject
 test games.
 
 We install Node.js, Java, the Android SDK, Appium and its driver by hand for now, and `nobreaks devices` reports what is missing.
-Before shipping an installer, check the download terms for the Android SDK tools.
+Customers get `adb` built from the open source (Apache-2.0), such as Ubuntu's package, not Google's download.
 
 ## Testing
 
@@ -480,7 +534,7 @@ Before shipping an installer, check the download terms for the Android SDK tools
 |M0|Phone check|100 screenshots and taps succeed through Appium over Wi-Fi; screenshot and tap times are compared with plain adb; dropped connections over 24 hours are recorded; the result confirms Appium or switches to adb|
 |M1|Pack format, runner, sandbox, fake games|A hand-written pack plays a fake game and one real game 10 times in a row without AI; bad packs are stopped|
 |M2|AI: agent mode, rescue, recording, learning|A real game is learned from a goal with no manual edits; an unseen pop-up is passed through 9router; agent mode and the learned pack are compared|
-|M3|First web page, on the runner computer|A game is learned and run without opening a terminal|
+|M3|Easy start: setup, the user's own agent, first web page, emulator|On a fresh computer, an agent that is given only one link gets a game learned and running; the person can watch and stop it on a web page|
 |M4|Repair, approval, rollback|At least 80% of fake-game variants are repaired with no manual edits|
 |M5|Adaptation proof|Three real games of different types work with no change to the tool. **Stop or rethink here if not**|
 |M6|Export and import|Another person imports a pack on a different phone and runs it in under 15 minutes|
@@ -496,3 +550,4 @@ M0 to M5 form release 1. M6 and M7 form release 2.
 |2|Does Tesseract read real game numbers well enough?|M1|
 |3|Which AI models learn well enough, and at what cost?|M2|
 |4|How often do imported packs work on another phone without repair?|M6|
+|5|Which games run on the emulator?|M3|

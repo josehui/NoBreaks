@@ -113,9 +113,9 @@
       "notes": "Deno from PyPI, with no permissions, and with a memory and time limit. Note that Deno loads static imports without asking for permission, so those need to be switched off as well. A second layer of isolation comes before packs are imported from others (M5)."
     },
     {
-      "status": "todo",
-      "claimed_by": null,
-      "pr": null,
+      "status": "in_review",
+      "claimed_by": "b-M1-04-9255",
+      "pr": 12,
       "id": "M1-04",
       "milestone": "M1",
       "title": "The runner never taps in another app or on the lock screen",

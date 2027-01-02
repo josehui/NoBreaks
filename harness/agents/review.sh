@@ -67,7 +67,7 @@ case "${1:-}" in
     CMD=(--title "$PROJECT: $ID reviewer contract" --provider "$REVIEWER_PROVIDER" --mode build --cwd "$PASEO_PROJECT_ROOT"
          --new-workspace worktree --worktree-mode checkout-branch --branch "$REF"
          --label role=reviewer --label "task=$ID" --env "AGENT_ID=$AGENT" "$PROMPT")
-    on=$(pick_host reviewer "$ID") || { log "contract reviewer for $ID: no host ($on)"; exit 0; }
+    on=$(pick_host reviewer "$ID") || { log "contract reviewer for $ID: no host ($on)"; exit 1; }
     if (( DRY )); then echo "[$WT] agent run ${CMD[*]:0:12} ..."; else paseo_launch "$WT" --on "$on" "${CMD[@]}" >/dev/null; log "contract reviewer started: $ID on $REF${on:+ ($on)}"; fi
     ;;
   --pending)

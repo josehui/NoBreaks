@@ -7,8 +7,8 @@
 #   2. Otherwise: the PR's idle agent gets the conflict; with none, start ONE conflict-fixer agent for that PR head (resolve by intent, keep both
 #      sides' changes, check green, push). A marker comment per head makes this happen once.
 # Never touches main, never merges, never resolves work/graph.json by hand. Graph state lives on main, so
-# the result is main's graph plus the tasks / milestones the branch ADDS (new ids). Resetting to main's copy
-# would drop the tasks a plan PR adds.
+# the result is main's graph plus what the branch changes: tasks / milestones it adds or removes, and its edits to
+# existing tasks. Both sides edited the same field: a real conflict, step 2. Taking main's copy would drop a plan PR's work.
 # Usage: rebase.sh <PR> [--dry-run]
 source "$(dirname "$0")/_common.sh"
 cd "$REPO_ROOT"
@@ -31,7 +31,7 @@ if [[ -n "${agent:-}" && "$status" != idle ]]; then
   fi
   (( DRY )) && { log "rebase: PR #$PR would tell its running agent $agent to merge main"; exit 0; }
   # queue: never interrupt the turn it is in
-  px "$agent_host" send "$agent" --no-wait --behavior queue "PR #$PR (branch $branch) conflicts with main. Before you finish: git fetch, git merge origin/main, resolve by intent (keep both sides' changes; for work/graph.json take main's version plus only the tasks this branch adds), run \`$CHECK_PRE_PUSH_CMD\`, push." >/dev/null \
+  px "$agent_host" send "$agent" --no-wait --behavior queue "PR #$PR (branch $branch) conflicts with main. Before you finish: git fetch, git merge origin/main, resolve by intent (keep both sides' changes; for work/graph.json take main's version plus the tasks this branch adds and its edits to existing tasks, never its status, claimed_by or pr), run \`$CHECK_PRE_PUSH_CMD\`, push." >/dev/null \
     && gh pr comment "$PR" --body "Merge conflict with main: told the agent already working on this PR. $told" >/dev/null \
     && log "rebase: PR #$PR conflicts: told its running agent $agent to merge main" \
     || log "rebase: PR #$PR conflicts: its agent $agent is running and could not be told; leaving it"  # the built-in runner takes no messages
@@ -49,28 +49,52 @@ if (
   cd "$wt"
   export GIT_EDITOR=true
   git rebase -q "$main" >/dev/null 2>&1 && exit 0
-  # Graph state lives on main; a branch never owns it. Take main's (stage 2) plus what this commit adds
-  # (in stage 3, in neither the base nor main), and continue, if that's the only conflict.
+  # Graph state lives on main; a branch never owns it. Take main's (stage 2) plus what this commit changes against
+  # its base (stage 3 against stage 1), and continue, if that's the only conflict.
   while git diff --name-only --diff-filter=U | grep -qx "work/graph.json" && \
         [[ "$(git diff --name-only --diff-filter=U | wc -l)" -eq 1 ]]; do
     python3 - <<'PY' || break
-import glob, json, subprocess
+import glob, json, subprocess, sys
 
 def show(stage: int, required: bool = False) -> dict:
     r = subprocess.run(["git", "show", f":{stage}:work/graph.json"], capture_output=True, text=True, check=required)
     return json.loads(r.stdout) if r.returncode == 0 else {}
 
 base, main, branch = show(1), show(2, required=True), show(3)
-ids = lambda g: {t["id"] for t in g.get("tasks", []) if isinstance(t, dict)}  # noqa: E731
+STATE = ("status", "claimed_by", "pr")  # main's alone
+by_id = lambda g: {t["id"]: t for t in g.get("tasks", []) if isinstance(t, dict)}  # noqa: E731
+old, now, new = by_id(base), by_id(main), by_id(branch)
 # tasks this branch moved to work/archive/graph-*.json leave main's graph and stay known (never re-added).
 archived = {t["id"] for f in glob.glob("work/archive/graph-*.json") for t in json.load(open(f)).get("tasks", [])}
-main["tasks"] = [t for t in main.get("tasks", []) if not (isinstance(t, dict) and t.get("id") in archived)]
-known = ids(base) | ids(main) | archived
-main["tasks"] += [t for t in branch.get("tasks", []) if isinstance(t, dict) and t["id"] not in known]
-ms, new = main.setdefault("milestones", []), branch.get("milestones", [])
-for i, m in enumerate(new):  # a new milestone keeps its place after its predecessor
-    if m not in ms:
-        ms.insert(ms.index(new[i - 1]) + 1 if i and new[i - 1] in ms else len(ms), m)
+gone = set(archived)
+for tid, was in old.items():
+    here, mine = now.get(tid), new.get(tid)
+    if mine is None:
+        if here not in (None, was) and tid not in archived:
+            sys.exit(f"rebase: {tid}: deleted on the branch, changed on main")
+        gone.add(tid)
+        continue
+    for k in {**was, **mine}:
+        if k in STATE or was.get(k) == mine.get(k):
+            continue
+        if here is None or tid in archived:
+            sys.exit(f"rebase: {tid}: changed on the branch, gone from main")
+        if here.get(k) not in (was.get(k), mine.get(k)):
+            sys.exit(f"rebase: {tid}: {k} changed on both sides")
+        if k in mine:
+            here[k] = mine[k]
+        else:
+            here.pop(k, None)
+for tid in new.keys() & now.keys() - old.keys():
+    if any(new[tid].get(k) != now[tid].get(k) for k in {**new[tid], **now[tid]} if k not in STATE):
+        sys.exit(f"rebase: {tid}: added on both sides")
+main["tasks"] = [t for t in main.get("tasks", []) if not (isinstance(t, dict) and t.get("id") in gone)]
+main["tasks"] += [t for tid, t in new.items() if tid not in old and tid not in now and tid not in archived]
+ms, was_ms, new_ms = main.setdefault("milestones", []), base.get("milestones", []), branch.get("milestones", [])
+for i, m in enumerate(new_ms):  # a new milestone keeps its place after its predecessor
+    if m not in ms and m not in was_ms:
+        ms.insert(ms.index(new_ms[i - 1]) + 1 if i and new_ms[i - 1] in ms else len(ms), m)
+main["milestones"] = [m for m in ms if m in new_ms or m not in was_ms]
 open("work/graph.json", "w").write(json.dumps(main, indent=2) + "\n")
 PY
     git add work/graph.json && { git rebase --continue >/dev/null 2>&1 && exit 0 || true; }
@@ -86,7 +110,7 @@ fi
 (( DRY )) && { log "rebase: PR #$PR would hand the conflict to ${agent:-a new conflict fixer}"; exit 0; }
 task_text="PR #$PR (branch $branch) conflicts with main. git fetch; git rebase origin/main.
 Resolve every conflict by intent: keep both sides' changes unless they truly contradict (then main wins and say so in the PR).
-For work/graph.json take main's version, then re-add only the tasks / milestones this branch adds (new ids): never change main's statuses or protected fields. Tasks the branch moved to work/archive/graph-*.json stay out of graph.json.
+For work/graph.json take main's version, then re-apply what this branch changes against its merge base: tasks / milestones it adds, and its edits to existing tasks. Never take status, claimed_by or pr from the branch. Where both sides edited the same field, decide by intent and say so in the PR. Tasks the branch moved to work/archive/graph-*.json stay out of graph.json.
 Fix anything main renamed or moved that this branch uses. Then run \`$CHECK_PRE_PUSH_CMD\` until green, push with
 --force-with-lease, and comment 'rebased: <summary of what you resolved>' on the PR. Do not merge. Follow $(prompt_ref builder) quality rules."
 if [[ -n "${agent:-}" ]]; then

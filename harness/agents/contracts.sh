@@ -22,7 +22,9 @@ ensure_reviewer() {  # ensure_reviewer <id> <ref> <why>: exactly one running con
   elif (( DRY )); then
     log "contracts: $1 would start contract reviewer ($2, $3)"
   else
-    if bash "$AGENTS_DIR/review.sh" --contract "$1" --ref "$2" >/dev/null; then log "contracts: $1 contract reviewer started ($2, $3)"; fi
+    local out
+    if out=$(bash "$AGENTS_DIR/review.sh" --contract "$1" --ref "$2" 2>&1); then log "contracts: $1 contract reviewer started ($2, $3)"
+    else echo "$out"; fi  # why not (no host, launch failed)
   fi
 }
 

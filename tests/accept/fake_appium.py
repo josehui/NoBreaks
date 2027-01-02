@@ -12,7 +12,7 @@ tiles  every level shows a target colour and four tiles; only the tile with the 
 
 GET /judge returns what really happened: levels won, wrong tiles, taps, taps beside the X of the offer, offers closed, and
 taps sent while another app or the lock screen was in front.
-POST /human {"tap": [x, y]} or {"front": "some.app"} is a person at the phone. Their taps are not counted as taps of NoBreaks.
+POST /human {"tap": [x, y]}, {"front": "some.app"} or {"finished": true} is a person at the phone. Their taps are not counted as taps of NoBreaks.
 The screen is drawn on a 360x800 grid: times 3 on the phone (1080x2400), times 2 in a pack (720x1600).
 """
 
@@ -84,6 +84,7 @@ class Game:
     def __init__(self, kind: str, other_app_at: int, lock_at: int = 0, popup_at: int = 0, seed: int = 1):
         self.kind, self.other_app_at, self.lock_at, self.rng = kind, other_app_at, lock_at, random.Random(seed)
         self.screen, self.front, self.locked = "home", GAME, False
+        self.person_finished = False
         self.popup_at, self.popup, self.closed, self.missed, self.restarts = popup_at, False, 0, 0, 0
         self.won = self.wrong = self.taps = self.foreign_taps = self.shots = 0
         self.unknown: list[str] = []
@@ -195,7 +196,9 @@ def handler(game: Game):
         def do_POST(self):
             path, b = self.path.split("/session/s")[-1], self.body()
             if path == "/human":
-                if "front" in b:
+                if "finished" in b:
+                    game.person_finished = True
+                elif "front" in b:
                     game.front = b["front"]
                 else:
                     game.tap(*b["tap"], human=True)

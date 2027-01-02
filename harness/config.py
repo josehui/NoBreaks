@@ -746,6 +746,9 @@ class Hosts:
         running = own_agents(running, self.project)
         need = self.task_field(task, "needs_local_data") if task else None
         ok_data = {True: (True,), "read": (True, "mirror")}.get(need, (True, False, "mirror"))
+        # A reviewer reads code and evidence. With no such host at all, one without the data beats no review.
+        if role == "reviewer" and not any(h["local_data"] in ok_data for h in self.hosts):
+            ok_data = (True, False, "mirror")
         prefer = ""
         if task and role != "builder":
             lease = self.lease(task)

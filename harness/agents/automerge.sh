@@ -16,6 +16,8 @@
 #                 pushed; never T0, irreversible, do-not-merge or needs-human: the Director merges by hand
 #   only pr-guards red, because director-approved is missing -> reviewed and relayed as if green, never merged
 #   draft -> never merged, rebased or reviewed; a reviewer's CHANGES on it still goes to fix_feedback.sh
+#   approved and green, but the branch rules want the newest main (GitHub says BEHIND) -> main is merged into it, one PR
+#   at a time, and it merges on a later pass. That keeps the APPROVE and the Director's label.
 #   Director relax switch (~/.<project>/state/director-relax.json, dashboard): scoped director rules count as
 #   lane=agent until it expires (never irreversible / harness-guards / T0). Such a PR needs APPROVE (fast-lane
 #   does not count) and is merged with label merged-relaxed + a PR comment, for the Director to review later.
@@ -80,15 +82,49 @@ only_merged_main() {  # only_merged_main <reviewed sha> <head>: nothing since bu
   git merge-base --is-ancestor "$1" "$2" 2>/dev/null || return 1  # also when a commit is not readable
   local own; own=$(git rev-list --no-merges "$1..$2" ^origin/main) && [[ -z "$own" ]]
 }
+clean_merge() {  # clean_merge <sha>: a merge of main exactly as git makes it, nothing added by hand (pr-guards does the same)
+  local p1 p2 more; read -r _ p1 p2 more < <(git rev-list --no-walk --parents "$1" 2>/dev/null) || return 1
+  [[ -n "$p2" && -z "$more" ]] && git merge-base --is-ancestor "$p2" origin/main 2>/dev/null \
+    && [[ "$(git merge-tree --write-tree "$p1" "$p2" 2>/dev/null)" == "$(git rev-parse "$1^{tree}")" ]]
+}
+only_clean_merges() {  # only_clean_merges <reviewed sha> <head>. Unlike the patch-id, holds when main changed lines next to ours
+  local c="$2"
+  while [[ "$c" != "$1" ]]; do clean_merge "$c" || return 1; c=$(git rev-parse "$c^1"); done
+}
 director_approved() {  # director_approved <PR> <head> <info>: the Director's label was added on this version of the PR
   # Against the first pr-guards run of the head: not the commit date (a commit can be made before the label and pushed
   # after it), nor any check (one that runs on every branch push can be older than this PR's push).
+  # A head that is a clean merge of main is still the version before it.
   jq -e '[.labels[].name] | index("director-approved") != null' <<<"$3" >/dev/null || return 1
-  local at first
+  local at first v="$2"
   at=$(gh api "repos/{owner}/{repo}/issues/$1/events" --paginate 2>/dev/null | jq -rs --arg me "$me" '[.[][]
        | select(.event == "labeled" and .label.name == "director-approved" and .actor.login == $me) | .created_at] | max // ""') || return 1
+  [[ -n "$at" ]] || return 1
   first=$(jq -r '[.statusCheckRollup[] | select(.name == "pr-guards") | .startedAt // empty | select(startswith("0001") | not)] | min // ""' <<<"$3")
-  [[ -n "$at" && -n "$first" && "$at" > "$first" ]]
+  git fetch -q origin main "$2" 2>/dev/null || true
+  until [[ -n "$first" && "$at" > "$first" ]]; do
+    clean_merge "$v" || return 1
+    v=$(git rev-parse "$v^1")
+    first=$(gh api "repos/{owner}/{repo}/commits/$v/check-runs?check_name=pr-guards&filter=all&per_page=100" 2>/dev/null \
+      | jq -r '[.check_runs[].started_at // empty] | min // ""') || return 1
+  done
+}
+ci_runs_on() {  # ci_runs_on <PR>: open, and its checks have not finished
+  local i; i=$(gh pr view "$1" --json headRefOid,state,statusCheckRollup 2>/dev/null) || return 1
+  [[ "$(jq -r .state <<<"$i")" == OPEN && "$(python3 scripts/ci_status.py <<<"$i")" == pending ]]
+}
+one_line() { tr '\n\t' '  ' <<<"$1" | cut -c1-300; }
+bring_up_to_date() {  # bring_up_to_date <PR>: merge main into it, unless another PR's update is still in CI
+  # Every merge moves main, so updating all of them at once only burns CI runs.
+  local f="$SWITCH_DIR/updating-pr" other err
+  other=$(cat "$f" 2>/dev/null || true)
+  if [[ -n "$other" && "$other" != "$1" ]] && { (( updated )) || ci_runs_on "$other"; }; then
+    log "PR #$1: behind main; waits for PR #$other, which was just updated"; return 0
+  fi
+  if err=$(gh pr update-branch "$1" 2>&1); then
+    mkdir -p "$SWITCH_DIR"; echo "$1" >"$f"; updated=1
+    log "PR #$1: behind main: merged main into it; it merges when CI is green again"
+  else log "ERROR automerge: gh pr update-branch #$1 failed: $(one_line "$err")"; fi
 }
 add_followup() {  # add_followup <PR> <task id> <line>: a todo T3 task on main naming the PR (APPROVE-WITH-FOLLOWUP)
   PYTHONPATH="$REPO_ROOT" python3 - "$1" "$2" "$3" "$CHECK_CMD" <<'PY'
@@ -154,10 +190,10 @@ stop_finished_fixers
 me=$(my_login); export HARNESS_PR_AUTHOR="$me"  # one lookup for this pass and the scripts it starts
 if [[ -n "$ONLY" ]]; then PRS="$ONLY"
 else PRS=$(gh pr list --state open --json number,author -q ".[] | select(.author.login == \"$me\") | .number"); fi
-merged=0; waiting=""  # waiting = "<PR>\t<shared cause or empty>\t<note>" per green, approved, unmerged PR (stall alarm)
+merged=0; updated=0; waiting=""  # waiting = "<PR>\t<shared cause or empty>\t<note>" per green, approved, unmerged PR (stall alarm)
 REPO_SLUG=$(git remote get-url origin 2>/dev/null | grep -oE 'github\.com[:/][^/]+/[^/]+$' | sed -E 's#^github\.com[:/]##; s#\.git$##' || true)
 for PR in $PRS; do
-  info=$(gh pr view "$PR" --json headRefName,headRefOid,mergeable,isDraft,commits,comments,labels,statusCheckRollup,author,isCrossRepository | own_comments)
+  info=$(gh pr view "$PR" --json headRefName,headRefOid,mergeable,mergeStateStatus,isDraft,commits,comments,labels,statusCheckRollup,author,isCrossRepository | own_comments)
   branch=$(jq -r .headRefName <<<"$info")
   cls=$(python3 scripts/merge_policy.py classify --pr "$PR" --json)
   lane=$(jq -r .lane <<<"$cls")
@@ -183,7 +219,7 @@ for PR in $PRS; do
   if [[ "$verdict" == none && -n "${last_v#*$'\t'}" ]]; then
     rr_since=$(verdict_sha "$PR" "${last_v%%$'\t'*}"); said="${last_v#*$'\t'}"; said="${said%%[: ]*}"
     # A CHANGES also stands after a merge with resolved conflicts: that answers no finding. An APPROVE does not.
-    if [[ -n "$rr_since" ]] && { same_own_patch "$rr_since" "$head" \
+    if [[ -n "$rr_since" ]] && { same_own_patch "$rr_since" "$head" || only_clean_merges "$rr_since" "$head" \
          || { [[ "$said" == CHANGES ]] && only_merged_main "$rr_since" "$head"; }; }; then
       verdict="${last_v#*$'\t'}"; verdict="${verdict:0:40}"
       log "PR #$PR: re-review skipped (only a merge/rebase of main since $said on ${rr_since:0:7})"
@@ -259,6 +295,9 @@ for PR in $PRS; do
       note="$note, repairs red main"
     else decision="wait"; note="$note, but $blocked_reason"; fi
   fi
+  if [[ "$decision" == merge && "$(jq -r '.mergeStateStatus // ""' <<<"$info")" == BEHIND ]]; then
+    decision="update"; note="$note, but behind main"
+  fi
 
   # needs-director label = waiting on the Director (GitHub queue + dashboard "Needs you"): the director-lane
   # APPROVE, T0 follow-up and missing-label notes above.
@@ -274,6 +313,8 @@ for PR in $PRS; do
   cause=""; [[ "$note" == *", but $blocked_reason" && -n "$blocked_reason" ]] && cause="${blocked_reason%% (*}"
   # closed hours end by themselves; a PR that waits on the Director is asked about already
   (( ready && ! waits )) && [[ "$decision" != merge && "$cause" != "outside automerge_hours"* ]] && waiting+="$PR"$'\t'"$cause"$'\t'"$note"$'\n'
+  # still the same wait while the updated branch is in CI: one that never gets through must reach the stall alarm
+  [[ "$ci" == pending && "$(cat "$SWITCH_DIR/updating-pr" 2>/dev/null)" == "$PR" ]] && waiting+="$PR"$'\t\t'"updated to the newest main, CI runs"$'\n'
 
   if [[ "$decision" == "merge" ]]; then
     gh pr edit "$PR" --add-label automerged >/dev/null 2>&1 || true
@@ -282,7 +323,7 @@ for PR in $PRS; do
       gh pr edit "$PR" --add-label merged-relaxed >/dev/null 2>&1 || log "WARN could not label PR #$PR merged-relaxed"
     fi
     # -R: do not touch local branches; one that is checked out in an agent's worktree makes gh fail after the merge
-    if gh pr merge "$PR" --squash --delete-branch ${head:+--match-head-commit "$head"} ${REPO_SLUG:+-R "$REPO_SLUG"} >/dev/null 2>&1; then
+    if err=$(gh pr merge "$PR" --squash --delete-branch ${head:+--match-head-commit "$head"} ${REPO_SLUG:+-R "$REPO_SLUG"} 2>&1); then
       merged=$((merged + 1)); log "merged PR #$PR"
       if [[ -n "$relaxed" ]]; then
         log "merged PR #$PR while Director lane relaxed ($relaxed): review when back"
@@ -297,9 +338,10 @@ for PR in $PRS; do
         add_followup "$PR" "$tid" "$line" || log "WARN could not add follow-up task for PR #$PR"
       fi
     else
-      log "ERROR automerge: gh pr merge #$PR failed"
-      waiting+="$PR"$'\t\t'"gh pr merge failed"$'\n'
+      err=$(one_line "$err"); log "ERROR automerge: gh pr merge #$PR failed: $err"
+      waiting+="$PR"$'\t\t'"gh pr merge failed: $err"$'\n'
     fi
+  elif [[ "$decision" == "update" ]]; then bring_up_to_date "$PR"
   elif [[ "$decision" == "review" ]]; then
     if reviewer_running_for_pr "$PR"; then
       log "PR #$PR: reviewer already running"

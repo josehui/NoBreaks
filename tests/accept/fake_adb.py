@@ -66,6 +66,7 @@ def stream(labels: bool, times: bool, all_devices: bool) -> None:
         event("EV_SYN", "SYN_REPORT", 0)
         if "tap" in what:
             tell_game(what)
+    tell_game({"finished": True})
     while True:
         time.sleep(1)
 

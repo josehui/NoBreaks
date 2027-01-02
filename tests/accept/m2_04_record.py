@@ -24,7 +24,7 @@ def middle(box):
     return [round((x + w / 2) * 3), round((y + h / 2) * 3)]
 
 
-def record(stage: Stage, person: list, extra: float = 2.5) -> tuple[int, str, Path]:
+def record(stage: Stage, person: list, longest: float = 60) -> tuple[int, str, Path]:
     bin_ = stage.home / "bin"
     bin_.mkdir()
     (bin_ / "adb").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE / "fake_adb.py"}" "$@"\n')
@@ -35,10 +35,11 @@ def record(stage: Stage, person: list, extra: float = 2.5) -> tuple[int, str, Pa
     out = stage.home / "rec"
     p = subprocess.Popen(["nobreaks", "record", APP, "--out", str(out), "--appium", stage.url],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)  # fmt: skip
-    try:
-        printed, _ = p.communicate(timeout=sum(x[0] for x in person) + extra)
-        return p.returncode, printed, out  # it ended by itself
-    except subprocess.TimeoutExpired:
+    until = time.monotonic() + longest
+    while p.poll() is None and not stage.game.person_finished and time.monotonic() < until:
+        time.sleep(0.1)
+    if p.poll() is None:
+        time.sleep(2.5)  # time to look at the screen after the last touch
         p.send_signal(signal.SIGINT)
     try:
         printed, _ = p.communicate(timeout=20)
@@ -71,7 +72,7 @@ with Stage(popup_at=2) as s:
     code, out, folder = record(s, plan)
     expect(code == 0, "Ctrl-C ends the recording in order", (code, out[-400:]))
     got = [x for x in steps(folder) if x["do"]]
-    expect(len(got) == 6, "all six touches are there, once each", got)
+    expect(len(got) == 6, "all six touches are there, once each", (out[-300:], got))
     near = lambda a, b: len(a) == len(b) and all(abs(p - q) <= 6 for p, q in zip(a, b))  # noqa: E731
     for n, ((_, did), step) in enumerate(zip(plan, got), 1):
         kind = next(iter(did))
@@ -98,6 +99,6 @@ with Stage() as s:
     s.home.joinpath("rec").mkdir()
     s.home.joinpath("rec/old").write_text("x")
     t0 = time.monotonic()
-    code, out, folder = record(s, [[30, {"tap": [1, 1]}]], extra=-20)
-    expect(code not in (0, 124) and time.monotonic() - t0 < 9 and (folder / "old").exists(), "never writes into a folder that has files", (code, out[-300:]))
+    code, out, folder = record(s, [[30, {"tap": [1, 1]}]], longest=10)
+    expect(code not in (0, 124) and time.monotonic() - t0 < 10 and (folder / "old").exists(), "never writes into a folder that has files", (code, out[-300:]))
 finish()

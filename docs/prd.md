@@ -51,7 +51,16 @@ Priority: **P0** first usable version, **P1** needed before others use it, **P2*
 |L1|P0|Learn from an app and a goal in plain language|Three different types of game are learned with no change to the tool|
 |L2|P0|Confirm the goal before running: what counts as done, and what counts as progress|The user sees and approves both|
 |L3|P0|The user can watch and stop learning at any time|Stop takes effect before the next tap|
-|L4|P2|Learn from a demonstration by the user|A recorded run becomes a first draft|
+|L4|P0|Learn from a recording of the user playing|With a recording, the same game is learned with fewer AI calls than without|
+
+### Let the AI play
+
+|ID|P|Requirement|Accepted when|
+|---|---|---|---|
+|A1|P0|Agent mode: the AI chooses every action, no pack needed|An app and a goal are enough to start; the same guard applies as for packs|
+|A2|P0|Compare agent mode with a learned pack|Time, actions, AI calls and tokens are shown for both on the same goal, and a pack does the counting, not the AI|
+
+Agent mode is for tasks too complicated or too rare to learn, and it is our benchmark. It is slower and costs AI use in every run.
 
 ### Run and recover
 
@@ -85,7 +94,8 @@ An exported automation is one file, the **pack**.
 |---|---|---|---|
 |C1|P0|Real Android phone over Wi-Fi, no cable in normal use|A dropped connection stops the run cleanly and is reported|
 |C2|P0|Command line|Every feature works without the web page|
-|C3|P1|Web page that works on a phone: start, stop, last screenshot, incidents, approvals, import and export|All of these work remotely over a private network|
+|C3|P0|Web page on the runner computer: packs, learn, record, run, stop, live picture, AI use|A person who never opens a terminal learns and runs a game with it|
+|C7|P1|The same page from elsewhere and on a phone screen, with incidents, approvals, import and export|All of these work remotely over a private network|
 |C4|P0|Any OpenAI-compatible endpoint that accepts images, including 9router|Address, key and model are the only settings|
 |C5|P0|Show AI use per run and per pack; no spending cap|Totals match the log of calls|
 |C6|P2|MCP access, so that other AI agents can start runs|The same functions as the command line|
@@ -109,15 +119,15 @@ An exported automation is one file, the **pack**.
 |Repairs that need a manual edit|Below 20%|
 |Time from importing to the first successful run|Below 15 minutes|
 
-Targets are proposals. No real game has been tested yet.
+Targets are proposals. First real game, with a pack written by hand: [first-game.md](first-game.md).
 
 ## Releases
 
 |Release|For|Contains|
 |---|---|---|
 |**0. Phone check**|Us|Capture, taps and connection reliability on the real phone|
-|**1. Personal tool**|Us|All P0 requirements, proven on three types of game|
-|**2. Sharing**|Us and a few testers|Export, import, adapting to another phone, web page|
+|**1. Personal tool**|Us|All P0 requirements, with a first web page, proven on three types of game|
+|**2. Sharing**|Us and a few testers|Export, import, adapting to another phone, web page from anywhere|
 |**3. Product**|Customers|Installer, setup guide, support, chosen licence and price|
 
 ## Product risks

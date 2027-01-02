@@ -275,15 +275,93 @@ Two cases cannot be told apart from images, and count one too many:
 - The "won" image is hidden for a moment, by an animation, while the board behind it matches. Avoid this by recognising the board by
   something the dialog covers.
 
+## The AI
+
+One setting file, readable only by the user:
+
+```toml
+# ~/.nobreaks/config.toml
+[ai]
+url = "http://127.0.0.1:20128/v1"   # any OpenAI-compatible endpoint; "/chat/completions" is added
+key = "..."
+model = "..."
+```
+
+Each question holds a picture and the tools of the moment, and expects one tool call. It is the same for rescue, agent mode and learning:
+
+- **Places are numbers from 0 to 1000** across and down the picture, whatever its size. Models disagree about pixels once a picture is scaled.
+- Every answer is checked in code: known tool, right arguments, place inside the picture. A wrong one is never carried out.
+- Touches go through the same guard as those of a pack ([Before every touch](#before-every-touch)). It asks again after the AI has answered.
+- Calls and tokens are counted from what the endpoint reports, as `ai_calls`, `tokens_in` and `tokens_out`. The key is never logged or shown.
+
+|Tool|Arguments|Rescue|Agent|Learn|
+|---|---|---|---|---|
+|`tap`|`x`, `y`|yes|yes|yes|
+|`swipe`|`x1`, `y1`, `x2`, `y2`|yes|yes|yes|
+|`back`| |yes|yes|yes|
+|`wait`|`seconds`|yes|yes|yes|
+|`give_up`|`reason`|yes|yes|yes|
+|`done`|`reason`| |yes| |
+|`confirm_goal`|`done`, `progress`: shown to the user, who agrees or not| | |yes, first|
+|`look`| | | |yes|
+|`cut_image`|`name`, `x`, `y`, `width`, `height`: cuts from the last picture shown, returns the region in the pack's pixels| | |yes|
+|`write_pack_file`|`path`, `text`| | |yes|
+|`show_step`|`number`: shows the picture of a recorded step| | |with a recording|
+|`finish`| : checks the pack and tries it| | |yes|
+
+Builders may add tools for learning, such as finding an image or trying pack code on a picture. None may run commands or reach files
+outside the pack being written.
+
+**In-game money is not protected by code.** The Google Play window stops a run, but spending coins inside a game looks like any other button.
+The AI is told not to, which is no guarantee.
+
+## Agent mode
+
+```text
+nobreaks agent <app> --goal "..." [--max-calls N] [--judge <pack> --set levels=N]
+```
+
+The AI chooses every action. No pack is needed, and none is made. Without `--judge`, the run ends when the AI says it is done, and the result
+says that this is only the AI's word. With `--judge`, a pack counts as it does in a normal run and decides when the goal is reached. That
+makes a fair comparison with the pack itself: same start, same goal, same counter.
+
+## Recording
+
+```text
+nobreaks record <app> --out <folder>      # play, then Ctrl-C
+```
+
+A person plays on the phone. Android's `getevent`, through adb, tells where the finger went down and up; it needs no root on our phone. Pictures
+are taken all the time through Appium, and each touch is kept with the last picture taken before it.
+
+```text
+recording.json   {"app": "...", "size": [1080, 2412], "started": "..."}
+steps.jsonl      {"time": "...", "do": {"tap": [x, y]} or {"swipe": [x1, y1, x2, y2]}, "picture": "frames/000001.png"}
+frames/          places are pixels of the screen; the last line has "do": null and shows how it ended
+```
+
+Only while the named app is in front; everything else is left out. Typing inside that app is recorded, so do not log in while recording.
+A recording stays on the computer, but learning from it sends its pictures to the AI endpoint.
+
+It shows the way through menus and what a good move looks like. It does not show why a move was chosen, so the AI still has to work out the
+rules, and the pack is tried in the same way as without a recording.
+
+**Is it worth it?** Likely for menus, unproven for rules. In [LearnAct](https://aclanthology.org/2026.findings-acl.1491), one model went from
+38.5% to 58.9% on normal apps when it was shown demonstrations. M2 measures it on a game.
+
 ## Learning and repair
 
 **Decision: a small built-in loop, not an outside coding agent.** Customers have only an AI
 endpoint, and an imported pack may contain text that tries to mislead the AI. A general coding agent can run any command; our
-loop can do only this:
+loop can use only the tools of [the table above](#the-ai).
 
-`look`, `tap`, `swipe`, `back`, `find_image`, `read_text`, `cut_image`, `write_pack_file`, `run_tests`, `try_run`, `ask_user`
+```text
+nobreaks learn <app> --goal "..." --out <folder> [--from <recording>] [--max-calls N]
+```
 
-**Learn:** confirm the goal with the user, explore, name the screens, write the pack, try it, and revise until it reaches the goal.
+**Learn:** confirm the goal with the user, explore or read the recording, name the screens, write the pack, try it, and revise until it reaches
+the goal. Before the user agrees, nothing is touched. A pack counts as learned only after three runs without AI, and only then is it
+put in `<folder>`.
 
 **Repair:** decide whether navigation, reading or rules broke, then make the smallest change.
 
@@ -363,8 +441,10 @@ Files, not a database. Git is not required on the user's computer.
 
 ```text
 nobreaks devices | ai-check
-nobreaks learn <app> --goal "..."
-nobreaks run <pack> [task] [--set levels=20]
+nobreaks learn <app> --goal "..." --out <folder> [--from <recording>]
+nobreaks record <app> --out <folder>
+nobreaks agent <app> --goal "..." [--judge <pack>]
+nobreaks run <pack> [task] [--set levels=20] [--no-ai]
 nobreaks test <pack>
 nobreaks repair <incident> | approve <version> | rollback <pack>
 nobreaks export <pack> | import <file>
@@ -394,13 +474,14 @@ Before shipping an installer, check the download terms for the Android SDK tools
 |---|---|---|
 |M0|Phone check|100 screenshots and taps succeed through Appium over Wi-Fi; screenshot and tap times are compared with plain adb; dropped connections over 24 hours are recorded; the result confirms Appium or switches to adb|
 |M1|Pack format, runner, sandbox, fake games|A hand-written pack plays a fake game and one real game 10 times in a row without AI; bad packs are stopped|
-|M2|Learning and rescue|A real game is learned from a goal with no manual edits; an unseen pop-up is passed through 9router|
-|M3|Repair, approval, rollback|At least 80% of fake-game variants are repaired with no manual edits|
-|M4|Adaptation proof|Three real games of different types work with no change to the tool. **Stop or rethink here if not**|
-|M5|Export and import|Another person imports a pack on a different phone and runs it in under 15 minutes|
-|M6|Web page, schedule, notifications|A run is started, watched and stopped from a phone browser|
+|M2|AI: agent mode, rescue, recording, learning|A real game is learned from a goal with no manual edits; an unseen pop-up is passed through 9router; agent mode and the learned pack are compared|
+|M3|First web page, on the runner computer|A game is learned and run without opening a terminal|
+|M4|Repair, approval, rollback|At least 80% of fake-game variants are repaired with no manual edits|
+|M5|Adaptation proof|Three real games of different types work with no change to the tool. **Stop or rethink here if not**|
+|M6|Export and import|Another person imports a pack on a different phone and runs it in under 15 minutes|
+|M7|Web page from anywhere, schedule, notifications|A run is started, watched and stopped from a phone browser|
 
-M0 to M4 form release 1. M5 and M6 form release 2.
+M0 to M5 form release 1. M6 and M7 form release 2.
 
 ## Open points
 
@@ -409,4 +490,4 @@ M0 to M4 form release 1. M5 and M6 form release 2.
 |1|Is Appium fast and stable enough over Wi-Fi?|M0|
 |2|Does Tesseract read real game numbers well enough?|M1|
 |3|Which AI models learn well enough, and at what cost?|M2|
-|4|How often do imported packs work on another phone without repair?|M5|
+|4|How often do imported packs work on another phone without repair?|M6|

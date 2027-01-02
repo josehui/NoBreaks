@@ -2,7 +2,8 @@
   "version": 1,
   "milestones": [
     "M0",
-    "M1"
+    "M1",
+    "M2"
   ],
   "tasks": [
     {
@@ -198,6 +199,212 @@
       ],
       "needs_local_data": true,
       "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC. | blocked: parked: the measurement ends 2027-01-02 21:12 UTC; the agent with the phone connection writes it up"
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-01",
+      "milestone": "M2",
+      "title": "The user's own AI endpoint can be set up and checked",
+      "tier": "T1",
+      "deps": [],
+      "acceptance": [
+        "`nobreaks ai-check` succeeds only if the endpoint in config.toml takes a picture and answers with a tool call",
+        "A missing setting, a wrong key, a refused picture or an answer in words gives a clear error",
+        "The key never appears in output, logs or errors",
+        "README.md says that screenshots go to this endpoint"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_01_ai.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**",
+        "docs/design.md",
+        "README.md"
+      ],
+      "notes": "T1 because a leaked key goes unnoticed. Use the standard library for HTTP, as phone.py does, unless there is a good reason. Everything later in M2 asks the AI through this one place. Design: `The AI`. Proxies must not see the screenshots (see phone.py)."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-02",
+      "milestone": "M2",
+      "title": "Agent mode: the AI plays an app by itself",
+      "tier": "T1",
+      "deps": [
+        "M2-01"
+      ],
+      "acceptance": [
+        "`nobreaks agent <app> --goal` plays without a pack until the AI says it is done, gives up, or --max-calls is reached",
+        "Touches go through the same guard as those of a pack, asked again after the AI has answered",
+        "With --judge, a pack counts and decides when the goal is reached, not the AI",
+        "The result tells AI calls and tokens; each step and its time is in the run log",
+        "Wrong or unusable AI answers touch nothing and end the run after a few tries"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_02_agent.py",
+        "uv run python tests/accept/m1_04_guard.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**",
+        "docs/design.md",
+        "README.md"
+      ],
+      "notes": "The Director wants this for complicated games and as a benchmark. Asking for one action and carrying it out safely is also what rescue (M2-03) and learning (M2-05) need, so make that part reusable, and nothing else. Do not build memory, planning or several agents. How much history the AI gets is the builder's choice; the benchmark in M2-07 will tell."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-03",
+      "milestone": "M2",
+      "title": "A stuck run asks the AI for help and plays on",
+      "tier": "T1",
+      "deps": [
+        "M2-02"
+      ],
+      "acceptance": [
+        "When back and a restart did not help, the AI is asked for one action at a time, at most 5 times on one screen",
+        "As soon as the pack knows the screen again, it plays on without AI",
+        "Without AI settings, or with --no-ai, a run behaves as in M1",
+        "A normal run makes no AI call",
+        "Each call is in the run log with its picture, so that repair can use it later"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_03_rescue.py",
+        "uv run python tests/accept/m1_02_run.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**",
+        "docs/design.md"
+      ],
+      "notes": "The pack is not changed: the same pop-up costs a call every time until repair exists (M4)."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-04",
+      "milestone": "M2",
+      "title": "A person's play can be recorded",
+      "tier": "T1",
+      "deps": [
+        "M0-01"
+      ],
+      "acceptance": [
+        "`nobreaks record <app> --out` keeps every tap and swipe with the picture from before it, until Ctrl-C",
+        "Nothing is kept while another app is in front, neither touches nor pictures",
+        "Places are pixels of the screen, whatever numbers the touch panel uses",
+        "It never writes into a folder that has files, and only the user can read the recording"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_04_record.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**",
+        "docs/design.md",
+        "README.md"
+      ],
+      "notes": "T1 because recording another app would be a privacy leak that nobody notices. Seen on the OnePlus 10 Pro through `adb shell getevent -pl`, without root: device /dev/input/event8 `touchpanel`, ABS_MT_POSITION_X max 5759, ABS_MT_POSITION_Y max 12863, screen 1080x2412. The fake adb copies the usual format of getevent; real touches of a person are first tried in M2-07. A screenshot takes about 0.3 s, so fast games cannot be recorded well: say so. Landscape needs the touch turned too; refusing it with a clear error is fine for now."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-05",
+      "milestone": "M2",
+      "title": "NoBreaks learns a game from a goal",
+      "tier": "T1",
+      "deps": [
+        "M2-02"
+      ],
+      "acceptance": [
+        "`nobreaks learn <app> --goal --out` ends with a pack that plays without AI",
+        "Nothing is touched before the user has agreed to what counts as done and as progress",
+        "A pack is called learned, and put in the folder, only after three runs without AI",
+        "The AI can write only files that a pack may have, inside that pack, which names only the app being learned",
+        "Ctrl-C stops before the next touch; the AI calls and tokens are told in every case"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_05_learn.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**",
+        "docs/design.md",
+        "README.md"
+      ],
+      "notes": "The heart of the product. The fake AI proves the loop and its limits, not that a real model succeeds: also try it with a real endpoint and the fake games (`python3 tests/accept/fake_appium.py --game tiles`, which needs pack code), and report calls and tokens. Instructions to the AI must name no game. Tools for trying read.ts and rules.ts on saved pictures will probably be needed; adding tools is allowed, see the table in docs/design.md."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-06",
+      "milestone": "M2",
+      "title": "Learning can start from a recording",
+      "tier": "T2",
+      "deps": [
+        "M2-04",
+        "M2-05"
+      ],
+      "acceptance": [
+        "`nobreaks learn --from <recording>` gives the AI the recorded touches, and any recorded picture on request",
+        "The AI can learn without exploring: nothing is touched before the pack is tried",
+        "A recording of another app, or one that points outside its folder, is refused before anything is sent to the AI"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_06_learn_from_recording.py"
+      ],
+      "touches": [
+        "src/nobreaks/**",
+        "tests/unit/**",
+        "docs/design.md",
+        "README.md"
+      ],
+      "notes": "Separate from M2-05 so that learning can be measured with and without it. Do not send all pictures at once: a recording of 5 minutes may have hundreds."
+    },
+    {
+      "status": "todo",
+      "claimed_by": null,
+      "pr": null,
+      "id": "M2-07",
+      "milestone": "M2",
+      "title": "A real game is learned on the real phone, and compared with agent mode",
+      "tier": "T1",
+      "deps": [
+        "M2-03",
+        "M2-06"
+      ],
+      "acceptance": [
+        "Water Sort is learned on the real phone with no manual edit of the pack, and the learned pack then wins 5 runs in a row without AI",
+        "The same goal is tried in three ways and compared: learned without a recording, learned from a recording of the Director, and agent mode. For each: success, time, actions, AI calls, tokens",
+        "An unseen pop-up on the real phone is passed by the AI",
+        "docs/second-milestone.md reports all tries, also the failed ones, and says whether recording is worth it",
+        "Nothing in src/nobreaks names the game"
+      ],
+      "verify": [
+        "uv run python tests/accept/m2_02_agent.py",
+        "uv run python tests/accept/m2_03_rescue.py",
+        "uv run python tests/accept/m2_05_learn.py",
+        "uv run python tests/accept/m2_06_learn_from_recording.py",
+        "test -s docs/second-milestone.md",
+        "! grep -rniE 'water|sidhant' src/nobreaks",
+        "manual: the Director watches a recording of the learning and of agent mode, in the private pack repo"
+      ],
+      "touches": [
+        "docs/second-milestone.md",
+        "src/nobreaks/**",
+        "tests/unit/**"
+      ],
+      "needs_local_data": true,
+      "notes": "Done by the agent that has the phone connection, not by the loop. The hand-written pack must not be shown to the AI; it is the judge for agent mode. Levels differ in difficulty, so start every way from a reset game. Needs an API key for 9router from the Director and about 5 minutes of his play. If the game cannot be learned, that is a result too: report it and ask the Director, do not help by hand. Logs and packs go to the private repo."
     }
   ]
 }

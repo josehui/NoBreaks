@@ -227,8 +227,8 @@
       "notes": "T1 because a leaked key goes unnoticed. Use the standard library for HTTP, as phone.py does, unless there is a good reason. Everything later in M2 asks the AI through this one place. Design: `The AI`. Proxies must not see the screenshots (see phone.py)."
     },
     {
-      "status": "todo",
-      "claimed_by": null,
+      "status": "claimed",
+      "claimed_by": "b-M2-02-6945",
       "pr": null,
       "id": "M2-02",
       "milestone": "M2",

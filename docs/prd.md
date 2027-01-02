@@ -64,15 +64,15 @@ Priority: **P0** first usable version, **P1** needed before others use it, **P2*
 What stays with the person: turning on wireless debugging and typing the pairing code, signing in to Google Play, agreeing to the goal, and
 approving repairs.
 
-An emulator is for trying things out, safely and without a phone. Many games and most reward apps are likely to refuse it, so a real phone
-stays the main way.
+An emulator is for trying things out without a phone, so no accounts on a phone are at risk; the computer still is. Many games and most
+reward apps are likely to refuse it, so a real phone stays the main way.
 
 ### Learn
 
 |ID|P|Requirement|Accepted when|
 |---|---|---|---|
 |L1|P0|Learn from an app and a goal in plain language|Three different types of game are learned with no change to the tool|
-|L2|P0|Confirm the goal before running: what counts as done, and what counts as progress|The user sees and approves both|
+|L2|P0|Confirm the goal before running: what counts as done, and what counts as progress|The user sees and approves both, also when their own agent does the learning|
 |L3|P0|The user can watch and stop learning at any time|Stop takes effect before the next tap|
 |L4|P0|Learn from a recording of the user playing|With a recording, the same game is learned with fewer AI calls than without|
 
@@ -120,8 +120,8 @@ An exported automation is one file, the **pack**.
 |C3|P0|Web page on the runner computer: packs, learn, record, run, stop, live picture, AI use|A person who never opens a terminal learns and runs a game with it|
 |C7|P1|The same page from elsewhere and on a phone screen, with incidents, approvals, import and export|All of these work remotely over a private network|
 |C4|P0|Any OpenAI-compatible endpoint that accepts images, including 9router|Address, key and model are the only settings|
-|C5|P0|Show AI use per run and per pack; no spending cap|Totals match the log of calls|
-|C6|P0|MCP access, so that other AI agents can set up, learn and run|The same functions, guard and limits as the command line|
+|C5|P0|Show AI use per run and per pack; no spending cap|Totals match the log of calls. For the user's own agent, calls and pictures are counted and tokens are shown as unknown|
+|C6|P0|MCP access, so that other AI agents can set up, learn and run|The same functions, guard and limits as the command line, except: only the person agrees to goals and repairs, and the text of imported packs is not shown|
 
 ### Safety and privacy
 
@@ -129,8 +129,10 @@ An exported automation is one file, the **pack**.
 |---|---|---|---|
 |P1|P0|Never buy anything|The Google Play purchase window always stops the run|
 |P2|P0|Act only in the apps the pack names|Any other app in front blocks taps|
-|P3|P0|Tell users which screenshots go to their AI endpoint|It is stated at setup and recorded per call|
+|P3|P0|Tell users which screenshots go to an AI, and to whom: their endpoint, or the provider of their own agent|It is stated at setup, and before an agent gets its first picture. Every picture given is recorded|
 |P4|P1|Remind users that an app's terms may forbid automation|Shown when learning or importing|
+
+P1 to P3 hold for everything done through NoBreaks. An agent that may run commands can go around them; see the product risks.
 
 ## How we measure success
 
@@ -160,9 +162,11 @@ Targets are proposals. First real game, with a pack written by hand: [first-game
 |---|---|
 |Learning costs too much AI use per game|Record it from day one. Shared packs spread the cost over many users|
 |Many games cannot be learned|State which types work. Stop at release 1 if three types cannot be learned|
-|App makers forbid automation|We sell a general tool and publish no packs for apps that forbid it. Get legal advice before selling|
+|App makers forbid automation|We offer a general tool, free and open source, and publish no packs for apps that forbid it. Get legal advice before offering paid services|
 |Shared packs contain game artwork|Keep images small and few; get legal advice before opening a catalogue|
 |An agent with access to the computer can control the phone directly, around our guard|The skill forbids it, which does not prevent it. Advise a spare phone or an emulator, with no payment method|
+|Text on the screen or in a pack misleads the user's own agent, which can reach files and keys on the computer. A spare phone does not help|Tell the user to keep the agent's approval prompts on. Mark such text as data. Agents do not get the text of imported packs from us, and do not repair them. The rest of the risk is accepted, and stated at setup|
+|Through the user's own agent, screenshots go to its provider, under terms we do not control|Say so before the first picture, and record each one. Advise a phone with no personal accounts|
 |Terms of the Android tools limit their use|Use `adb` built from the open source. Never bundle Google's emulator or its downloads. Get legal advice before offering the emulator to customers|
 |Free alternatives exist|Our difference is learning, repair and sharing, not tapping|
 

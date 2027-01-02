@@ -408,7 +408,7 @@
       "notes": "Done by the agent that has the phone connection, not by the loop. The hand-written pack must not be shown to the AI; it is the judge for agent mode. Levels differ in difficulty, so start every way from a reset game. Needs an API key for 9router from the Director and about 5 minutes of his play. If the game cannot be learned, that is a result too: report it and ask the Director, do not help by hand. Logs and packs go to the private repo."
     },
     {
-      "status": "todo",
+      "status": "blocked",
       "claimed_by": null,
       "pr": null,
       "id": "M3-01",
@@ -431,7 +431,7 @@
         "docs/emulator-check.md"
       ],
       "needs_local_data": true,
-      "notes": "An experiment like M0-01, done by the agent that has the connection to the home computer, not by the loop. Nothing is built. Needs from the Director: access to /dev/kvm for the user nobreaks, a spare Google account signed in on the emulator, and the choice of three games. Nothing is done to hide that it is an emulator. Look at disk and memory first: this computer also runs builders."
+      "notes": "An experiment like M0-01, done by the agent that has the connection to the home computer, not by the loop. Nothing is built. Needs from the Director: access to /dev/kvm for the user nobreaks, a spare Google account signed in on the emulator, and the choice of three games. Nothing is done to hide that it is an emulator. Look at disk and memory first: this computer also runs builders. | blocked: parked: done by the agent that has the connection to the home computer, not by the loop"
     }
   ]
 }

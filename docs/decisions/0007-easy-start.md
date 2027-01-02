@@ -11,6 +11,11 @@ showed up as strange failures. Nobody else would get through that. Many future u
 - **The agent is a first-class user.** It gets a setup command, MCP tools and a skill file. The commands hold the knowledge; the skill stays short.
 - **The user's own agent may do the learning**, with the same tools, guard and trial runs as the built-in loop. This changes the earlier choice
   of a built-in loop only.
+- **This brings back a risk the built-in loop avoids, and we accept what is left of it.** Text on the screen or in a pack can mislead an agent that
+  has a shell, so files and keys on the computer are at risk, not only the phone. Response: the agent's approval prompts stay on, such text is
+  marked as data, and through MCP imported packs can be run but not read or repaired. None of this is a guarantee, and setup says so.
+- **Screenshots then go to the agent's provider**, not to an endpoint the user set. The person is told before the first picture, and each one is logged.
+- **The person agrees to goals and repairs, not the agent.** The MCP server asks the person directly; no tool takes the answer as an argument.
 - **An emulator is optional, and checked before it is built.** It removes the phone from the first try, but games can refuse it.
 - **No features for evading detection.** What people do with the tool is their choice; that part does not come from us.
 - **The tool will be open source, planned as Apache-2.0.** No licence file yet: see the PRD, Decisions needed.
@@ -22,7 +27,7 @@ what M2 builds.
 |---|---|---|
 |M3-01|We know which real games run on an emulator, and how well|-|
 |M3-02|`nobreaks setup` finds what is missing, repairs it or names the next step|M2-01|
-|M3-03|The user's own agent learns and runs a game through `nobreaks mcp`, without an AI key|M2-05|
+|M3-03|The user's own agent learns and runs a game through `nobreaks mcp`, without an AI key, after the person agreed to the goal|M2-05|
 |M3-04|Web page: packs, run, stop, live picture, AI use|M2-03|
 |M3-05|Web page: learn and record|M3-04, M2-06|
 |M3-06|Setup can use an emulator. Dropped if M3-01 says no|M3-01, M3-02|

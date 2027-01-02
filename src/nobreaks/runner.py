@@ -1,7 +1,6 @@
 """Play a pack: find the screen, do its action, count, and know when it is stuck. Rules: docs/design.md, `Running`."""
 
 import json
-import os
 import re
 import signal
 import time
@@ -12,6 +11,7 @@ import cv2
 import numpy as np
 
 from nobreaks import sandbox
+from nobreaks.home import home
 from nobreaks.pack import Do, Logic, Pack, Popup, Task, When
 from nobreaks.phone import Phone, PhoneError
 
@@ -112,8 +112,7 @@ class Log:
     def __init__(self, about: dict):
         self._started = datetime.now(UTC)
         self._about = {**about, "started": self._started.isoformat()}
-        home = Path(os.environ.get("NOBREAKS_HOME") or "~/.nobreaks").expanduser()
-        self.folder = home / "runs" / self._started.strftime("%Y%m%dT%H%M%S.%fZ")
+        self.folder = home() / "runs" / self._started.strftime("%Y%m%dT%H%M%S.%fZ")
         self.folder.mkdir(mode=0o700, parents=True)
         (self.folder / "frames").mkdir()
         (self.folder / "steps.jsonl").touch()

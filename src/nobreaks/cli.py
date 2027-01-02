@@ -5,6 +5,9 @@ import json
 import signal
 import sys
 
+from nobreaks.ai import AIError
+from nobreaks.ai import check as check_ai
+from nobreaks.home import home
 from nobreaks.pack import PackError, load
 
 MAX_LINES = 50
@@ -21,7 +24,10 @@ def main() -> None:
     run.add_argument("--set", action="append", default=[], type=_setting, metavar="NAME=VALUE", help="change a setting of the pack")
     run.add_argument("--appium", default="http://127.0.0.1:4723", metavar="URL", help="default: %(default)s")
     run.add_argument("--json", action="store_true", help="end with one line of JSON: result, reason, count, ai_calls")
+    commands.add_parser("ai-check", help="tell whether the AI endpoint in config.toml can be used")
     args = parser.parse_args()
+    if args.command == "ai-check":
+        sys.exit(_ai_check())
     sys.exit(_check(args.pack) if args.command == "check" else _run(args))
 
 
@@ -32,6 +38,19 @@ def _check(folder: str) -> int:
         _print_problems(folder, e)
         return 1
     print(f"ok: {pack.info.id} {pack.info.version}")
+    return 0
+
+
+def _ai_check() -> int:
+    try:
+        check_ai()
+    except AIError as e:
+        print(f"ERROR {_shown(str(e))}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("ERROR stopped by the user", file=sys.stderr)
+        return 1
+    print(f"ok: the AI sees pictures and uses tools. Screenshots will be sent to the endpoint in {_shown(str(home() / 'config.toml'))}")
     return 0
 
 

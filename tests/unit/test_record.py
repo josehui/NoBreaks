@@ -98,6 +98,21 @@ def test_lines_that_arrive_late_get_the_picture_of_their_own_time(play):
     play.look(1004, "d")
     assert play.kept() == [(MIDDLE, "a"), (MIDDLE, "b")]
 
+def test_a_long_touch_while_pictures_come_fast(play):
+    """The number of pictures during a touch must not matter, and a finger that stays down must not fill the memory."""
+    play.check(1000)
+    play.look(1001, "before")
+    play.events(1001.45, down(2880, 6432))
+    play.events(1011.45, UP)
+    most = 0
+    for n in range(1100):
+        at = 1001.5 + n / 100
+        play.recording.picture(at, at + 0.004, picture(f"during {n}"))
+        play.recording.check(at + 0.005, at + 0.009, True, play.lines)
+        most = max(most, len(play.recording._pictures))
+    assert play.kept() == [(MIDDLE, "before")]
+    assert most < 250  # two seconds of them
+
 def test_an_app_that_opens_during_a_picture(play):
     play.check(1000)
     play.look(1001, "game")

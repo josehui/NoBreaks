@@ -23,7 +23,6 @@ from nobreaks.phone import Phone, PhoneError
 
 MAX_GAP = 3.0  # seconds; two checks further apart prove nothing about the time between them
 MAX_LATE = 1.0  # seconds a line of getevent may be under way
-PICTURES = 20  # kept in memory, for touches whose lines arrive late
 LOOK_EVERY = 0.3  # seconds, while another app is in front
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -212,8 +211,9 @@ class Fingers:
         self._ahead: float | None = None  # our clock minus the phone's
 
     @property
-    def touching(self) -> bool:
-        return self._touch is not None
+    def touch(self) -> Touch | None:
+        """The one that has not ended yet."""
+        return self._touch
 
     def restart_clock(self) -> None:
         """The phone's clock stands still while it sleeps."""
@@ -284,7 +284,7 @@ class Recording:
         self._folder, self._panel, self._fingers = folder, panel, Fingers(panel.slot)
         self._good, self._checked = False, 0.0  # the last check, and when it began
         self._new: Picture | None = None  # not proven yet
-        self._pictures: deque[Picture] = deque(maxlen=PICTURES)  # proven, from the unbroken row of good checks up to now
+        self._pictures: list[Picture] = []  # proven, from the unbroken row of good checks up to now; see `_forget`
         self._last: Picture | None = None
         self._waiting: list[Touch] = []
         self._written: Picture | None = None
@@ -311,6 +311,16 @@ class Recording:
             self._waiting.clear()
         self._good, self._checked = good, start
         self._waiting = [touch for touch in self._waiting if not self._settled(touch)]
+        self._forget(end)
+
+    def _forget(self, now: float) -> None:
+        """Drops each picture that no touch can need any more. By time and not by number: a finger may stay down for long, and pictures may
+        come fast. A finger went down at most MAX_LATE before its first line arrived, or the touch is not sound."""
+        open_ = [self._fingers.touch] if self._fingers.touch else []  # its finger is still down
+        arrivals = [now, *(touch.down_arrived for touch in self._waiting + open_)]  # `now`: for lines that are still under way
+        pairs = zip(self._pictures, self._pictures[1:])
+        needed = [p for p, later in pairs if any(p.end <= at and later.end > at - MAX_LATE for at in arrivals)]
+        self._pictures = needed + self._pictures[-1:]
 
     def _measure(self, data: bytes) -> None:
         if data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) < 24:
@@ -349,7 +359,7 @@ class Recording:
             f.write(json.dumps({"time": at.isoformat(), "do": do, "picture": f"frames/{self._files:06}.png"}) + "\n")
 
     def finish(self) -> None:
-        self.left_out += len(self._waiting) + self._fingers.touching
+        self.left_out += len(self._waiting) + bool(self._fingers.touch)
         self._waiting.clear()
         if self._last:
             self._write(None, self._last, self._last.end)

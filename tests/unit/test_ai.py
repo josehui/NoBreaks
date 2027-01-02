@@ -4,7 +4,6 @@ import json
 import socket
 import sys
 import threading
-import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,17 +25,21 @@ GOOD = calls(("answer", '{"number": 1}'))
 
 
 @contextmanager
-def server(answer=GOOD, status=200, headers=(), raw=None, wait=0):
+def server(answer=GOOD, status=200, headers=(), raw=None, silent=False):
     """Answers everything in one way. Gives its address, and the requests it got as (headers, body)."""
-    got = []
+    got, over = [], threading.Event()
 
     class H(BaseHTTPRequestHandler):
+        wbufsize = -1  # one write for head and body: the client may hang up as soon as it has read the head
+
         def log_message(self, *_):
             pass
 
         def do_POST(self):
             got.append((self.headers, self.rfile.read(int(self.headers.get("Content-Length") or 0))))
-            time.sleep(wait)
+            if silent:
+                over.wait()
+                return
             if raw is not None:
                 self.wfile.write(raw)
                 return
@@ -51,10 +54,12 @@ def server(answer=GOOD, status=200, headers=(), raw=None, wait=0):
         do_GET = do_POST  # urllib turns a redirected POST into a GET
 
     s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    s.daemon_threads = False  # so that server_close waits for them, and none prints into a later test
     threading.Thread(target=s.serve_forever, args=(0.01,), daemon=True).start()
     try:
         yield f"http://127.0.0.1:{s.server_port}", got
     finally:
+        over.set()
         s.shutdown()
         s.server_close()
 
@@ -189,7 +194,7 @@ def test_no_connection(check, monkeypatch):
 
 def test_silent_or_endless_endpoint(check, monkeypatch):
     monkeypatch.setattr(ai, "TIMEOUT", 0.2)
-    with server(wait=1) as (url, _):
+    with server(silent=True) as (url, _):
         refused(check(url), "too long")
     monkeypatch.setattr(ai, "TIMEOUT", 10)
     monkeypatch.setattr(ai, "MAX_ANSWER", 20)

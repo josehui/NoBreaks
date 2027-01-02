@@ -286,8 +286,8 @@
       "notes": "The pack is not changed: the same pop-up costs a call every time until repair exists (M4)."
     },
     {
-      "status": "todo",
-      "claimed_by": null,
+      "status": "claimed",
+      "claimed_by": "b-M2-04-7709",
       "pr": null,
       "id": "M2-04",
       "milestone": "M2",

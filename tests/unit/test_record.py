@@ -319,6 +319,10 @@ if mode == "ends":
 time.sleep(60)
 """
 
+def own_terminal():
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)  # ignored if the tests themselves run under nohup
+
 class Terminal:
     def __init__(self, folder: Path, mode="", app=GAME):
         self.bin, self.out = folder / "bin", folder / "rec"
@@ -331,6 +335,7 @@ class Terminal:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.mode, self.app, self.process, self.printed = mode, app, None, b""
         self.env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "FAKE_MODE": mode}
+        self.env.pop("PYTHONUNBUFFERED", None)  # it hides what a closed terminal does to the last flush
 
     def __enter__(self):
         return self
@@ -339,7 +344,7 @@ class Terminal:
         self.master, terminal = pty.openpty()
         command = [Path(sys.executable).parent / "nobreaks", "record", self.app, "--out", self.out, "--appium", f"http://127.0.0.1:{self.server.server_port}"]
         self.process = subprocess.Popen(command, stdin=terminal, stdout=terminal, stderr=terminal, env=self.env, start_new_session=True,
-                                        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))  # fmt: skip
+                                        preexec_fn=own_terminal)  # fmt: skip
         os.close(terminal)
         return self
 

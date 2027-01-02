@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import signal
 import sys
 
@@ -102,7 +103,8 @@ def _say(text: str, file=None) -> None:
     try:
         print(text, file=file, flush=True)
     except OSError:
-        pass
+        # The text stays in the buffer. Python tries it once more when it exits, and would then end with code 120.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), file.fileno())
 
 def _interrupt(*_) -> None:
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

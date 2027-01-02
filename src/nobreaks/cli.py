@@ -9,6 +9,7 @@ from nobreaks.ai import AIError
 from nobreaks.ai import check as check_ai
 from nobreaks.home import home
 from nobreaks.pack import PackError, load
+from nobreaks.phone import PhoneError
 
 MAX_LINES = 50
 
@@ -22,13 +23,19 @@ def main() -> None:
     run.add_argument("pack", help="the pack's folder")
     run.add_argument("task", nargs="?", help="may be left out if the pack has one task")
     run.add_argument("--set", action="append", default=[], type=_setting, metavar="NAME=VALUE", help="change a setting of the pack")
-    run.add_argument("--appium", default="http://127.0.0.1:4723", metavar="URL", help="default: %(default)s")
+    record = commands.add_parser("record", help="keep what you do in an app on the phone, until Ctrl-C")
+    record.add_argument("app", help="its package name, such as org.example.game")
+    record.add_argument("--out", required=True, metavar="FOLDER", help="a new or empty folder")
+    for command in (run, record):
+        command.add_argument("--appium", default="http://127.0.0.1:4723", metavar="URL", help="default: %(default)s")
     run.add_argument("--json", action="store_true", help="end with one line of JSON: result, reason, count, ai_calls")
     commands.add_parser("ai-check", help="tell whether the AI endpoint in config.toml can be used")
     args = parser.parse_args()
     if args.command == "ai-check":
         sys.exit(_ai_check())
-    sys.exit(_check(args.pack) if args.command == "check" else _run(args))
+    if args.command == "check":
+        sys.exit(_check(args.pack))
+    sys.exit(_run(args) if args.command == "run" else _record(args))
 
 
 def _check(folder: str) -> int:
@@ -73,8 +80,32 @@ def _run(args: argparse.Namespace) -> int:
     return 0 if summary["result"] == "done" else 1
 
 
+def _record(args: argparse.Namespace) -> int:
+    from nobreaks.record import STOPS, record
+
+    for number in STOPS:
+        if signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, _interrupt)  # until the recording begins; then `record` ends it in order
+    try:
+        record(args.app, args.out, args.appium, _say)
+    except (PhoneError, OSError) as e:
+        _say(f"ERROR {_shown(str(e))}", sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        _say("stopped before the recording began", sys.stderr)
+        return 1
+    return 0
+
+def _say(text: str, file=None) -> None:
+    """Print, also when the terminal window is gone: that must not stop a recording from being written."""
+    file = file or sys.stdout
+    try:
+        print(text, file=file, flush=True)
+    except OSError:
+        pass
+
 def _interrupt(*_) -> None:
-    for number in (signal.SIGINT, signal.SIGTERM):
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, signal.SIG_IGN)  # a second one must not break the orderly end
     raise KeyboardInterrupt
 

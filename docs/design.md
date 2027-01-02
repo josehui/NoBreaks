@@ -337,7 +337,8 @@ nobreaks record <app> --out <folder>      # play, then Ctrl-C
 ```
 
 A person plays on the phone. Android's `getevent`, through adb, tells where the finger went down and up; it needs no root on our phone. Pictures
-are taken all the time through Appium, and each touch is kept with the last picture taken before it.
+are taken all the time through Appium, and each touch is kept with the last picture taken before it. NoBreaks touches nothing and does not open
+the app. A picture takes about 0.3 s, so fast games cannot be recorded well.
 
 ```text
 recording.json   {"app": "...", "size": [1080, 2412], "started": "..."}
@@ -345,7 +346,23 @@ steps.jsonl      {"time": "...", "do": {"tap": [x, y]} or {"swipe": [x1, y1, x2,
 frames/          places are pixels of the screen; the last line has "do": null and shows how it ended
 ```
 
-Only while the named app is in front; everything else is left out. Typing inside that app is recorded, so do not log in while recording.
+`<folder>` must be new or empty, and only the user can read it. Only an upright screen can be recorded. A long press is kept as a tap; two fingers
+at once are left out.
+
+**Only while the named app is in front and the phone is unlocked; everything else is left out.** Before and after each picture, Appium is asked about
+both. A picture is kept only if both answers are good. A touch is kept only if all answers from before the finger went down until after a later
+picture are good. Answers more than 3 s apart prove nothing. Until all this is known, nothing is written to disk. So the touch that leaves the
+app is left out too, and so is a touch just after coming back, before there is a new picture. The command says how many were left out.
+
+What these answers cannot show:
+
+- An app that comes and goes between two of them.
+- Windows over the app, as [in a run](#before-every-touch): notifications, the shade they are in and the touches on it, floating bubbles, the other half of a
+  split screen. Turn notifications off while recording.
+- Touches in another app that reach the computer only after the return to the named app, if Appium was not slow as well. `adb shell -tt` keeps
+  getevent from holding lines back; on a phone without it, the command warns.
+
+Typing inside the app is recorded, so do not log in while recording.
 A recording stays on the computer, but learning from it sends its pictures to the AI endpoint.
 
 It shows the way through menus and what a good move looks like. It does not show why a move was chosen, so the AI still has to work out the

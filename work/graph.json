@@ -6,7 +6,7 @@
   ],
   "tasks": [
     {
-      "status": "in_review",
+      "status": "done",
       "claimed_by": "phone-agent",
       "pr": 8,
       "id": "M0-01",
@@ -86,9 +86,9 @@
       "notes": "Running order and recovery: docs/design.md, `Running`. Keep the app's data between sessions (noReset), or the player loses progress and login. Not for a real phone until M1-04 is done. Reading text from the screen is left out; say so clearly if a pack needs it."
     },
     {
-      "status": "todo",
-      "claimed_by": null,
-      "pr": null,
+      "status": "in_review",
+      "claimed_by": "b-M1-03-4757",
+      "pr": 11,
       "id": "M1-03",
       "milestone": "M1",
       "title": "Pack code chooses moves and can do nothing else",
@@ -181,7 +181,7 @@
       "deps": [
         "M0-01"
       ],
-      "status": "todo",
+      "status": "blocked",
       "claimed_by": null,
       "pr": null,
       "acceptance": [
@@ -197,7 +197,7 @@
         "docs/decisions/**"
       ],
       "needs_local_data": true,
-      "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC."
+      "notes": "Split from M0-01 so that the day-long wait does not hold up the first real game. The measurement started on 2027-01-01 21:12 UTC. | blocked: parked: the measurement ends 2027-01-02 21:12 UTC; the agent with the phone connection writes it up"
     }
   ]
 }

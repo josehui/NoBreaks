@@ -1,7 +1,10 @@
 """Pack code in the real Deno. An attack only proves something if it works without the protection, so each one is also run open."""
 
+import os
 import resource
+import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,15 +44,25 @@ def unlocked(tmp_path, monkeypatch):
 
 @pytest.fixture
 def children(monkeypatch):
-    """What the kernel says about each process, at the moment it gets its limits and before it gets the code."""
-    seen, prlimit = {}, resource.prlimit
+    """What the kernel says about each process, when it has its limits and before it gets the code."""
+    seen, communicate = {}, subprocess.Popen.communicate
 
-    def spy(pid, *args):
-        proc = Path(f"/proc/{pid}")
-        seen.setdefault(pid, ((proc / "environ").read_bytes(), {f.name for f in (proc / "fd").iterdir()}))
-        return prlimit(pid, *args)
+    def spy(process, *args, **kw):
+        proc = Path(f"/proc/{process.pid}")
+        until = time.monotonic() + 5
+        # Popen returns while the kernel is still starting the program; until that is done, the environment reads as empty.
+        while not (environment := (proc / "environ").read_bytes()) and time.monotonic() < until:
+            time.sleep(0.001)
+        files = {}
+        for file in (proc / "fd").iterdir():
+            try:
+                files[file.name] = os.readlink(file)
+            except FileNotFoundError:
+                pass  # Deno is running and closed it meanwhile
+        seen[process.pid] = SimpleNamespace(environment=environment, files=files, limits=(proc / "limits").read_text())
+        return communicate(process, *args, **kw)
 
-    monkeypatch.setattr(resource, "prlimit", spy)
+    monkeypatch.setattr(subprocess.Popen, "communicate", spy)
     yield seen
     assert seen and not [pid for pid in seen if Path(f"/proc/{pid}").exists()], "a process is left"
 
@@ -140,12 +153,28 @@ def test_nothing_is_stored(tmp_path, monkeypatch):
     assert [ask(body) for body in keep.values()] == [[], []]
 
 
-def test_the_process_gets_nothing_of_ours(monkeypatch, children):
+def test_the_process_gets_nothing_of_ours(monkeypatch, children, tmp_path):
     monkeypatch.setenv("NB_SECRET", "hunter2")
+    with open(tmp_path / "ours", "w") as ours:
+        os.set_inheritable(ours.fileno(), True)  # the child would get it, if it were not closed on purpose
+        assert ask("return []") == []
+    (child,) = children.values()
+    assert set(child.environment.decode().strip("\0").split("\0")) == {f"{k}={v}" for k, v in sandbox.ENVIRONMENT.items()}
+    assert child.files["0"].startswith("pipe:") and child.files["1"].endswith("(deleted)") and child.files["2"] == "/dev/null"
+    assert str(tmp_path / "ours") not in child.files.values()
+
+
+def test_the_limits_are_set_before_the_code_is_sent(children):
     assert ask("return []") == []
-    ((environment, files),) = children.values()
-    assert set(environment.decode().strip("\0").split("\0")) == {f"{k}={v}" for k, v in sandbox.ENVIRONMENT.items()}
-    assert {"0", "1", "2"} <= files
+    (child,) = children.values()
+    limits = {line[:26].strip(): line[26:].split()[:2] for line in child.limits.splitlines()}
+    for name, value in {
+        "Max data size": sandbox.MEMORY,
+        "Max file size": sandbox.OUTPUT,
+        "Max cpu time": sandbox.PROCESSOR,
+        "Max core file size": 1,  # not 0, see work/contracts/M1-03.md
+    }.items():
+        assert limits[name] == [str(value)] * 2, name
 
 
 WORKER = "const at = URL.createObjectURL(new Blob(['postMessage(typeof Deno)'])); const w = new Worker(at, { type: 'module' });"

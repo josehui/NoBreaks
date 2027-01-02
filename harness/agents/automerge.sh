@@ -12,11 +12,12 @@
 #   lane=auto  -> merge
 #   lane=agent -> merge only if the latest reviewer comment starts with APPROVE (and was
 #                 posted after the last commit), or the Director added the fast-lane label
-#   lane=director -> never; the Director merges by hand
+#   lane=director -> merge only with APPROVE and the Director's label director-approved, added after this version was
+#                 pushed; never T0, irreversible, do-not-merge or needs-human: the Director merges by hand
 #   only pr-guards red, because director-approved is missing -> reviewed and relayed as if green, never merged
 #   draft -> never merged, rebased or reviewed; a reviewer's CHANGES on it still goes to fix_feedback.sh
 #   Director relax switch (~/.<project>/state/director-relax.json, dashboard): scoped director rules count as
-#   lane=agent until it expires (never money-path / harness-guards / T0). Such a PR needs APPROVE (fast-lane
+#   lane=agent until it expires (never irreversible / harness-guards / T0). Such a PR needs APPROVE (fast-lane
 #   does not count) and is merged with label merged-relaxed + a PR comment, for the Director to review later.
 source "$(dirname "$0")/_common.sh"
 cd "$REPO_ROOT"
@@ -58,22 +59,36 @@ fi
 (( DRY )) || { t=$(python3 -m harness.policy relax-tick 2>&1) || true; [[ -n "$t" ]] && log "$t"; }
 
 # --- helpers ---------------------------------------------------------------------------
-APPROVED_DIR="$SWITCH_DIR/approved"  # <PR> = "<head sha>\t<APPROVE comment createdAt>"; harness/dash reads it too
-approved_sha() {  # approved_sha <PR> <approve createdAt> → the head that APPROVE was given on, or "" (unknown)
+APPROVED_DIR="$SWITCH_DIR/approved"  # <PR> = "<head sha>\t<createdAt of the verdict given on it>"; harness/dash reads it too
+verdict_sha() {  # verdict_sha <PR> <verdict createdAt> → the head that verdict was given on, or "" (unknown)
   local f="$APPROVED_DIR/$1" sha at
   [[ -f "$f" ]] || return 0
   IFS=$'\t' read -r sha at <"$f"; [[ "$at" == "$2" ]] && echo "$sha"; return 0
 }
-own_patch_id() {  # own_patch_id <sha>: patch-id of the PR's own changes (merge-base with origin/main..sha)
+own_patch_id() {  # own_patch_id <sha>: patch-id of the PR's own changes (merge-base with origin/main..sha), indentation included
   local mb; mb=$(git merge-base origin/main "$1" 2>/dev/null) || return 1
-  git diff "$mb" "$1" | git patch-id --stable | cut -d' ' -f1
+  git diff "$mb" "$1" | git patch-id --verbatim | cut -d' ' -f1
 }
-same_own_patch() {  # same_own_patch <approved sha> <head>: true only when both are readable and equal (fail closed)
+same_own_patch() {  # same_own_patch <reviewed sha> <head>: true only when both are readable and equal (fail closed)
   git fetch -q origin main 2>/dev/null || true
   git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q origin "$1" 2>/dev/null || return 1
   git cat-file -e "$2^{commit}" 2>/dev/null || git fetch -q origin "$2" 2>/dev/null || return 1
   local a b; a=$(own_patch_id "$1") && b=$(own_patch_id "$2") || return 1
   [[ -n "$a" && "$a" == "$b" ]]
+}
+only_merged_main() {  # only_merged_main <reviewed sha> <head>: nothing since but merges of main, conflicts resolved or not
+  git merge-base --is-ancestor "$1" "$2" 2>/dev/null || return 1  # also when a commit is not readable
+  local own; own=$(git rev-list --no-merges "$1..$2" ^origin/main) && [[ -z "$own" ]]
+}
+director_approved() {  # director_approved <PR> <head> <info>: the Director's label was added on this version of the PR
+  # Against the first pr-guards run of the head: not the commit date (a commit can be made before the label and pushed
+  # after it), nor any check (one that runs on every branch push can be older than this PR's push).
+  jq -e '[.labels[].name] | index("director-approved") != null' <<<"$3" >/dev/null || return 1
+  local at first
+  at=$(gh api "repos/{owner}/{repo}/issues/$1/events" --paginate 2>/dev/null | jq -rs --arg me "$me" '[.[][]
+       | select(.event == "labeled" and .label.name == "director-approved" and .actor.login == $me) | .created_at] | max // ""') || return 1
+  first=$(jq -r '[.statusCheckRollup[] | select(.name == "pr-guards") | .startedAt // empty | select(startswith("0001") | not)] | min // ""' <<<"$3")
+  [[ -n "$at" && -n "$first" && "$at" > "$first" ]]
 }
 add_followup() {  # add_followup <PR> <task id> <line>: a todo T3 task on main naming the PR (APPROVE-WITH-FOLLOWUP)
   PYTHONPATH="$REPO_ROOT" python3 - "$1" "$2" "$3" "$CHECK_CMD" <<'PY'
@@ -161,17 +176,21 @@ for PR in $PRS; do
   has_skip=$(jq -r --arg l "$SKIP_LABEL" '[.labels[].name] | index($l) != null' <<<"$info")
   head=$(jq -r '.headRefOid // ""' <<<"$info")
   tid=$(task_of_branch "$branch")
-  # remember the head each APPROVE was given on (a later push rewrites commit dates)
+  # remember the head each verdict was given on (a later push rewrites commit dates)
   last_v=$(jq -r '[.comments[] | select(.body | test("^(APPROVE|CHANGES:)"))] | last // {} | "\(.createdAt // "")\t\(.body // "" | split("\n")[0][0:200])"' <<<"$info")
-  if [[ "$verdict" == APPROVE* && -n "$head" ]]; then mkdir -p "$APPROVED_DIR"; printf '%s\t%s\n' "$head" "${last_v%%$'\t'*}" >"$APPROVED_DIR/$PR"; fi
+  if [[ "$verdict" != none && -n "$head" ]]; then mkdir -p "$APPROVED_DIR"; printf '%s\t%s\n' "$head" "${last_v%%$'\t'*}" >"$APPROVED_DIR/$PR"; fi
   rr_since=""  # approved sha the re-review starts from (review.sh --since)
-  if [[ "$verdict" == none && "${last_v#*$'\t'}" == APPROVE* ]]; then
-    rr_since=$(approved_sha "$PR" "${last_v%%$'\t'*}")
-    if [[ -n "$rr_since" ]] && same_own_patch "$rr_since" "$head"; then
+  if [[ "$verdict" == none && -n "${last_v#*$'\t'}" ]]; then
+    rr_since=$(verdict_sha "$PR" "${last_v%%$'\t'*}"); said="${last_v#*$'\t'}"; said="${said%%[: ]*}"
+    # A CHANGES also stands after a merge with resolved conflicts: that answers no finding. An APPROVE does not.
+    if [[ -n "$rr_since" ]] && { same_own_patch "$rr_since" "$head" \
+         || { [[ "$said" == CHANGES ]] && only_merged_main "$rr_since" "$head"; }; }; then
       verdict="${last_v#*$'\t'}"; verdict="${verdict:0:40}"
-      log "PR #$PR: re-review skipped (only a merge/rebase of main since APPROVE on ${rr_since:0:7})"; rr_since=""
-      printf '%s\t%s\n' "$head" "${last_v%%$'\t'*}" >"$APPROVED_DIR/$PR"  # the APPROVE holds for this head: the dashboard agrees
+      log "PR #$PR: re-review skipped (only a merge/rebase of main since $said on ${rr_since:0:7})"
+      printf '%s\t%s\n' "$head" "${last_v%%$'\t'*}" >"$APPROVED_DIR/$PR"  # the verdict holds for this head: the dashboard agrees
+      rr_since=""
     fi
+    [[ "$said" == APPROVE* ]] || rr_since=""  # --since tells the reviewer the PR was approved there
   fi
   # APPROVE-WITH-FOLLOWUP is never valid on T0 (reviewer.md): not an APPROVE there
   if [[ "$verdict" == APPROVE-WITH-FOLLOWUP* && -n "$tid" ]] \
@@ -220,7 +239,11 @@ for PR in $PRS; do
         else decision="review"; note="needs reviewer"; fi ;;
       director)
         # Director still gets an independent review first, so they merge with evidence.
-        if [[ "$verdict" == APPROVE* ]]; then note="reviewer APPROVE — Director merges by hand"
+        if [[ "$verdict" == APPROVE* ]]; then
+          by_hand=$(jq -r '.by_hand // [] | join(", ")' <<<"$cls")
+          if [[ -n "$by_hand" || "$ENABLED" != "True" ]]; then note="reviewer APPROVE — Director merges by hand${by_hand:+: $by_hand}"
+          elif [[ "$ci" == green ]] && director_approved "$PR" "$head" "$info"; then decision="merge"; note="reviewer APPROVE, director-approved"
+          else note="reviewer APPROVE — Director merges by hand, or adds director-approved to this version"; fi
         elif [[ "$verdict" == CHANGES* ]]; then decision="fix"; note="reviewer requested changes"
         else decision="review"; note="needs reviewer (then Director merges)"; fi ;;
     esac
@@ -259,7 +282,7 @@ for PR in $PRS; do
       gh pr edit "$PR" --add-label merged-relaxed >/dev/null 2>&1 || log "WARN could not label PR #$PR merged-relaxed"
     fi
     # -R: do not touch local branches; one that is checked out in an agent's worktree makes gh fail after the merge
-    if gh pr merge "$PR" --squash --delete-branch ${REPO_SLUG:+-R "$REPO_SLUG"} >/dev/null 2>&1; then
+    if gh pr merge "$PR" --squash --delete-branch ${head:+--match-head-commit "$head"} ${REPO_SLUG:+-R "$REPO_SLUG"} >/dev/null 2>&1; then
       merged=$((merged + 1)); log "merged PR #$PR"
       if [[ -n "$relaxed" ]]; then
         log "merged PR #$PR while Director lane relaxed ($relaxed): review when back"
